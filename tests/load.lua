@@ -238,6 +238,29 @@ ns.test.tick()
 assert(ns.test.seen.target["target:15"], "scan resumes when the lockdown lifts")
 C_Secrets = nil
 
+-- Own casts: the sanctioned combat workaround. Durations are learned from
+-- real reads; UNIT_SPELLCAST_SUCCEEDED starts a synthetic bar even under the
+-- lockdown, and it retires any stale real bar for the same spell.
+assert(ns.DB().learned[3] and ns.DB().learned[3].duration == 12,
+  "cast durations learned from scans")
+C_Secrets = { ShouldAurasBeSecret = function() return true end }
+now = 1313.5
+ns.test.tick()   -- Rip's bar runs out; the lockdown blocks any rescan
+assert(not ns.test.bars["target:14"], "expired bar dropped during lockdown")
+ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 3)
+assert(ns.test.bars["cast:3"], "own cast shows a synthetic bar in combat")
+assert(pool[1].aura.spellId == 3 and pool[1].time.text == "12.0",
+  "synthetic bar timed from the learned duration")
+C_Secrets.ShouldAurasBeSecret = function() return false end
+auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
+  expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
+now = 1313.6
+ns.test.fire("UNIT_AURA", "target")
+ns.test.tick()
+assert(ns.test.seen.target["target:14"], "real aura back after the lockdown")
+assert(not ns.test.bars["cast:3"], "synthetic bar yielded to the real one")
+C_Secrets = nil
+
 -- /ft off hides everything, /ft on brings it back, settings parse.
 SlashCmdList.FOREVERTIMERS("off")
 assert(not container.visible, "/ft off hides the container")

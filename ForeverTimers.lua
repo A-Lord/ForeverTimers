@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.7-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.2.0-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.7-alpha"
+local VERSION = "0.2.0-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -26,6 +26,7 @@ local DEFAULTS = {
   width   = 200,
   height  = 15,
   black   = {},     -- [spellID] = name. Right-click a bar to add.
+  learned = {},     -- [spellID] = { name, icon, duration, harmful }, from real reads
   pos     = nil,    -- saved anchor, set on first drag
 }
 
@@ -56,6 +57,7 @@ local GROUPS = {
 }
 
 local seen    = {}   -- [group] = { key = auraSnapshot }
+local cast    = {}   -- [spellID] = pseudo aura from own casts, until the real one is seen
 
 -- Reads every aura of one unit and diffs it into seen[group]. C_UnitAuras.
 -- GetAuraDataByIndex is the pcall'd entry point: if the client refuses
@@ -83,7 +85,16 @@ local function scan(group)
     -- instanceID on older ones. Accept either; without one the aura has no
     -- stable key, so it is skipped rather than written to a nil index.
     local id = aura.auraInstanceID or aura.instanceID
-    if id and not DB.black[aura.spellId] then fresh[id] = aura end
+    if id and not DB.black[aura.spellId] then
+      fresh[id] = aura
+      -- Learn each timed spell's duration from real reads, so own casts can
+      -- be timed under the in-combat lockdown, where reads are impossible.
+      local d = aura.duration
+      if d and d > 0 then
+        DB.learned[aura.spellId] = { name = aura.name, icon = aura.icon,
+          duration = d, harmful = aura.isHarmful and true or false }
+      end
+    end
   end
   if not ok then return end
   local old = seen[group] or {}
@@ -256,6 +267,12 @@ render = function()
     return
   end
   local n = 0
+  local seenSpells = {}
+  for group in pairs(GROUPS) do
+    for _, aura in pairs(seen[group] or {}) do
+      seenSpells[aura.spellId] = true
+    end
+  end
   for group, g in pairs(GROUPS) do
     if g.shown() and (group ~= "target" or UnitExists("target")) then
       for key, aura in pairs(seen[group] or {}) do
@@ -265,6 +282,17 @@ render = function()
         entry.key = key
         entry.aura = aura
       end
+    end
+  end
+  -- Own casts timed under the lockdown: shown until the real aura is seen,
+  -- so a fresh cast never waits for combat to end.
+  for spellId, aura in pairs(cast) do
+    if not seenSpells[spellId] and not DB.black[spellId] then
+      n = n + 1
+      local entry = sortScratch[n] or {}
+      sortScratch[n] = entry
+      entry.key = "cast:" .. spellId
+      entry.aura = aura
     end
   end
   table.sort(sortScratch, function(a, b)
@@ -373,6 +401,7 @@ tick = function()
     for _, key in ipairs(expired) do
       local group = key:match("^([^:]+):")
       if seen[group] then seen[group][key] = nil end
+      if group == "cast" then cast[tonumber(key:match(":(%d+)$"))] = nil end
       bars[key] = nil
     end
     render()
@@ -439,12 +468,38 @@ f:SetScript("OnEvent", function(self, event, ...)
     local unit = ...
     if unit == "player" then markDirty("player")
     elseif unit == "target" then markDirty("target") end
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    -- The combat workaround: own casts stay readable under the lockdown, and
+    -- each timed spell's duration was learned from real reads. A cast starts
+    -- a synthetic bar immediately and retires any stale real bar for the
+    -- same spell, so a mid-combat recast resets the timer instead of hiding
+    -- behind outdated data.
+    local unit, _, spellID = ...
+    spellID = tonumber(spellID) or spellID
+    local learned = DB and DB.learned and DB.learned[spellID]
+    if unit == "player" and learned and learned.duration > 0 then
+      for group in pairs(GROUPS) do
+        for key, aura in pairs(seen[group] or {}) do
+          if aura.spellId == spellID then seen[group][key] = nil end
+        end
+      end
+      cast[spellID] = {
+        name = learned.name, icon = learned.icon, spellId = spellID,
+        duration = learned.duration,
+        expirationTime = GetTime() + learned.duration,
+        isHarmful = learned.harmful,
+      }
+      render()
+    end
   end
 end)
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("PLAYER_TARGET_CHANGED")
 f:RegisterEvent("UNIT_AURA")
+-- The cast event drives the combat workaround; registering an unknown event
+-- throws on this client, so this one is guarded like the client docs advise.
+pcall(f.RegisterEvent, f, "UNIT_SPELLCAST_SUCCEEDED")
 
 -- ------------------------------------------------------------ slash commands -
 

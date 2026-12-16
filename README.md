@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.1.7-alpha
+# ForeverTimers (WoW Forever) v0.2.0-alpha
 
 Lightweight timer bars for your buffs and your target's debuffs. Zero config,
 near-zero cost: one frame, one bar pool, and an OnUpdate that runs only while a
@@ -11,6 +11,10 @@ timed bar is on screen.
 - **Your target's debuffs** in the same list, red by default, colored by
   dispel type when the game provides one (Curse purple, Poison green, Disease
   brown, Magic blue).
+- **Your own casts show up instantly, even in combat.** The client locks aura
+  reads during fights, so ForeverTimers learns each spell's duration out of
+  combat and times your casts from `UNIT_SPELLCAST_SUCCEEDED` instead — the
+  same trick the built-in Cooldown Manager uses. A recast resets the timer.
 - **Permanent buffs** (Mark of the Wild, auras) show as full bars at the end of
   the list with no countdown.
 - **No spell tables to maintain.** Every aura is tracked; right-click a bar to
@@ -57,8 +61,9 @@ Measured quirks of the 1.60.1 client this addon is built against:
 - **In-combat aura lockdown.** While `C_Secrets.ShouldAurasBeSecret()` is
   true, reading a secret aura throws — including your own buffs. The scan
   keeps the last known set during combat, so bars keep ticking from expiry
-  times learned before the fight; new auras appear when the lockdown lifts.
-  Casting a known buff mid-combat will not show a new bar until then.
+  times learned before the fight. Your own casts are timed from the cast
+  event plus learned durations, so they appear instantly; everything else
+  (procs, other players' buffs) appears when the lockdown lifts.
 - **SavedVariables may never load** (Blizzard bug reported on the beta).
   If your position, scale and blacklist reset after a full game restart,
   that is the client, not the addon.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0-alpha
+
+- **Own casts now show in combat.** Each timed spell's duration is learned
+  from real aura reads; `UNIT_SPELLCAST_SUCCEEDED` then starts a bar at cast
+  time, even under the in-combat aura lockdown — the same approach the
+  built-in Cooldown Manager uses. A recast resets the timer instead of
+  hiding behind a stale bar, and the synthetic bar yields to the real aura
+  as soon as a scan can read it.
+- Procs and other players' buffs still cannot appear mid-combat: the client
+  forbids reading them, for every addon.
+
 ## 0.1.7-alpha
 
 - Combat behavior now matches the client's actual rules: while the in-combat
