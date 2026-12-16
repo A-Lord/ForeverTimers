@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.6-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.7-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.6-alpha"
+local VERSION = "0.1.7-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -63,6 +63,12 @@ local seen    = {}   -- [group] = { key = auraSnapshot }
 -- UNIT_AURA retries. Nothing here can error into a broken frame.
 local function scan(group)
   if not DB then return end
+  -- In-combat aura lockdown: while secrets are active, reading a secret aura
+  -- throws — including your own buffs — so a scan cannot complete. Keep the
+  -- last known set; bars keep ticking from the expiry times learned before
+  -- combat. New auras that appear under the lockdown show after it lifts.
+  local secrets = C_Secrets and C_Secrets.ShouldAurasBeSecret
+  if secrets and secrets() then return end
   local g = GROUPS[group]
   local fresh = {}
   local ok = true

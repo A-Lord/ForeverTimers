@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7-alpha
+
+- Combat behavior now matches the client's actual rules: while the in-combat
+  aura lockdown (`C_Secrets`) is active, scans stop cleanly and the last
+  known set keeps ticking, instead of every scan failing silently through
+  the pcall path. Bars resume updating the moment the lockdown lifts.
+- README documents the measured Forever client quirks that shaped the design.
+
 ## 0.1.6-alpha
 
 - Fixed combat updates: this client does not reliably run queued C_Timer

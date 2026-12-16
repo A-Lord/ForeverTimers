@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.1.6-alpha
+# ForeverTimers (WoW Forever) v0.1.7-alpha
 
 Lightweight timer bars for your buffs and your target's debuffs. Zero config,
 near-zero cost: one frame, one bar pool, and an OnUpdate that runs only while a
@@ -44,10 +44,28 @@ Copy the `ForeverTimers` folder into `Interface\AddOns\`. Works on WoW Forever
 
 - The single OnUpdate is attached only while at least one timed bar is
   visible; an all-permanent or empty list has no per-frame cost at all.
-- `UNIT_AURA` bursts are collapsed by a 0.05s debounce with a generation
-  counter, so a stale queued callback can never double-scan.
+- `UNIT_AURA` bursts are collapsed by a 0.05s `GetTime` cooldown with a
+  deferred catch-up in the tick; the update path never depends on `C_Timer`,
+  which some clients do not run in combat.
 - A scan that fails (loading screen, instance transition) keeps the previous
   aura set and the next event retries; nothing can error into a broken frame.
+
+## WoW Forever client notes
+
+Measured quirks of the 1.60.1 client this addon is built against:
+
+- **In-combat aura lockdown.** While `C_Secrets.ShouldAurasBeSecret()` is
+  true, reading a secret aura throws — including your own buffs. The scan
+  keeps the last known set during combat, so bars keep ticking from expiry
+  times learned before the fight; new auras appear when the lockdown lifts.
+  Casting a known buff mid-combat will not show a new bar until then.
+- **SavedVariables may never load** (Blizzard bug reported on the beta).
+  If your position, scale and blacklist reset after a full game restart,
+  that is the client, not the addon.
+- Registering an unknown event throws, so event lists must be verified
+  against this client, not against Classic-era documentation.
+- Frame input differs from retail (no `RegisterForClicks` on frames), which
+  is why dragging runs through a full-size overlay while unlocked.
 
 ## Development
 

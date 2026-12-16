@@ -214,7 +214,7 @@ C_UnitAuras.GetAuraDataByIndex = function() error("not available") end
 ns.test.scan("target")
 assert(ns.test.seen.target["target:14"], "failed scan keeps the previous set")
 
--- Back to a working client for the command tests.
+-- Back to a working client for the lockdown and command tests.
 C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
   local list = auras[unit]
   local a = list and list[i]
@@ -223,6 +223,20 @@ C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
   if filter == "HARMFUL" and not a.isHarmful then return nil end
   return a
 end
+
+-- The in-combat aura lockdown: while secrets are active the scan keeps the
+-- last known set; the moment they lift, the next event updates.
+C_Secrets = { ShouldAurasBeSecret = function() return true end }
+auras.target[2] = { name = "Faerie Fire", spellId = 4, icon = "i4", duration = 40,
+  expirationTime = now + 40, auraInstanceID = 15, isHarmful = true }
+ns.test.fire("UNIT_AURA", "target")
+assert(not ns.test.seen.target["target:15"], "locked-down scan keeps the old set")
+C_Secrets.ShouldAurasBeSecret = function() return false end
+now = 1301.2
+ns.test.fire("UNIT_AURA", "target")
+ns.test.tick()
+assert(ns.test.seen.target["target:15"], "scan resumes when the lockdown lifts")
+C_Secrets = nil
 
 -- /ft off hides everything, /ft on brings it back, settings parse.
 SlashCmdList.FOREVERTIMERS("off")
@@ -234,7 +248,7 @@ SlashCmdList.FOREVERTIMERS("maxbars 10")
 SlashCmdList.FOREVERTIMERS("hide Rip")
 assert(ns.DB().black[3] == "Rip", "/ft hide blacklists by name")
 assert(said[#said]:find("Rip", 1, true), "hide reported")
-assert(shownBars() == 2, "hidden spell left the list")
+assert(shownBars() == 3, "hidden spell left the list")
 ns.DB().black = {}
 ns.test.scanAll()
 SlashCmdList.FOREVERTIMERS("hide Nope")
