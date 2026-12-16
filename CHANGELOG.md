@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5-alpha
+
+- Dragging now works anywhere on the block, not only in the gaps between
+  bars: an invisible overlay frame takes the drag while unlocked, because
+  this client swallows mouse events over child bars.
+
 ## 0.1.4-alpha
 
 - Fixed dragging for real: the frame was never marked `SetMovable`, so

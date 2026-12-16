@@ -25,6 +25,7 @@ local function fakeFrame(parent)
   function fr:SetHeight(h) self.height = h end
   function fr:SetSize(w, h) self.width, self.height = w, h end
   function fr:SetPoint() end
+  function fr:SetAllPoints() end
   function fr:GetPoint() return "CENTER", parent, "CENTER", 0, 0 end
   function fr:ClearAllPoints() end
   function fr:SetFrameStrata() end
@@ -81,15 +82,16 @@ local fakeTarget = true
 UnitExists = function(u) return u == "player" or (fakeTarget and u == "target") end
 
 -- The event frame is the first one created. The container is the second.
-local eventFrame, container
+local eventFrame, container, dragPad
 
 local said, realPrint = {}, print
 print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
 
 assert(loadfile("ForeverTimers.lua"))("ForeverTimers", {})
 local ns = _G.ForeverTimers
-eventFrame, container = frames[1], frames[2]
-assert(eventFrame and container and container.scripts.OnDragStart, "frames created in toc order")
+eventFrame, container, dragPad = frames[1], frames[2], frames[3]
+assert(eventFrame and container and dragPad and dragPad.scripts.OnDragStart,
+  "frames created in toc order")
 
 -- Fake auras. Player carries a long buff and a permanent buff; the target
 -- carries a short bleed. auraInstanceID is the field the live client sends;

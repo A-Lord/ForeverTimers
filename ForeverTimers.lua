@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.4-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.5-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.4-alpha"
+local VERSION = "0.1.5-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -349,28 +349,38 @@ tick = function()
 end
 
 -- ---------------------------------------------------------------- movement ---
--- Locked or not, bars take only right-clicks (blacklist). The container itself
--- takes drags only while unlocked; the yellow pad shows that state.
-
+-- Locked or not, bars take only right-clicks where the client allows it. The
+-- container itself takes drags only while unlocked; the yellow pad shows that
+-- state. A full-size overlay frame sits above the bars while unlocked, because
+-- some clients swallow mouse events on children regardless of EnableMouse —
+-- dragging must work anywhere on the block, not just between bars.
 local moverPad = container:CreateTexture(nil, "BACKGROUND")
 moverPad:SetAllPoints()
 moverPad:SetColorTexture(0, 0, 0, 0)
+
+local dragPad = CreateFrame("Frame", nil, container)
+dragPad:SetAllPoints()
+dragPad:SetFrameLevel(container:GetFrameLevel() + 100)
+dragPad:SetMovable(true)
+dragPad:EnableMouse(false)
 
 local function setLock(locked)
   DB.lock = locked and true or false
   container:EnableMouse(not DB.lock)
   container:RegisterForDrag(DB.lock and nil or "LeftButton")
+  dragPad:EnableMouse(not DB.lock)
+  dragPad:RegisterForDrag(DB.lock and nil or "LeftButton")
   moverPad:SetColorTexture(1, 1, 0, DB.lock and 0 or 0.25)
 end
 
-container:SetScript("OnDragStart", function(self)
-  self:StartMoving()
+dragPad:SetScript("OnDragStart", function()
+  container:StartMoving()
   moverPad:SetColorTexture(1, 1, 0, 0.35)
 end)
-container:SetScript("OnDragStop", function(self)
-  self:StopMovingOrSizing()
+dragPad:SetScript("OnDragStop", function()
+  container:StopMovingOrSizing()
   moverPad:SetColorTexture(1, 1, 0, 0.25)
-  local point, _, relPoint, x, y = self:GetPoint(1)
+  local point, _, relPoint, x, y = container:GetPoint(1)
   DB.pos = { point = point, relPoint = relPoint, x = x, y = y }
 end)
 
