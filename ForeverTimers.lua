@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.1-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.2-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.1-alpha"
+local VERSION = "0.1.2-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -125,6 +125,13 @@ container:Hide()
 local pool = {}
 local bars = {}   -- [key] = bar, only for auras currently rendered
 
+-- Right-click blacklisting needs a mouse-enabled frame. Where RegisterForClicks
+-- exists (modern clients) the bar registers RightButtonUp only, so left clicks
+-- fall through to the world. Where it does not, an enabled frame takes every
+-- click, so bars only take the mouse while unlocked — left clicks stay free
+-- whenever the player is actually playing.
+local CAN_REGISTER_CLICKS = container.RegisterForClicks ~= nil
+
 local function getBar(index)
   local bar = pool[index]
   if not bar then
@@ -152,11 +159,14 @@ local function getBar(index)
     bar.time = bar.bar:CreateFontString(nil, "OVERLAY")
     bar.time:SetPoint("RIGHT", -3, 0)
     bar.time:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
-    -- Right-click = blacklist the spell, locked or not. Only RightButtonUp is
-    -- registered, so left clicks fall through to the world and the bars can
-    -- never eat a click meant for a unit or the ground.
-    bar:RegisterForClicks("RightButtonUp")
-    bar:EnableMouse(true)
+    -- Right-click = blacklist the spell, locked or not where the client
+    -- allows it. Left clicks are never consumed in normal play.
+    if CAN_REGISTER_CLICKS then
+      bar:RegisterForClicks("RightButtonUp")
+      bar:EnableMouse(true)
+    else
+      bar:EnableMouse(not on("lock"))
+    end
     bar:SetScript("OnMouseUp", function(self, button)
       if button ~= "RightButton" then return end
       local aura = self.aura
@@ -322,6 +332,9 @@ local function setLock(locked)
   DB.lock = locked and true or false
   container:EnableMouse(not DB.lock)
   container:RegisterForDrag(DB.lock and nil or "LeftButton")
+  if not CAN_REGISTER_CLICKS then
+    for _, bar in ipairs(pool) do bar:EnableMouse(not DB.lock) end
+  end
   moverPad:SetColorTexture(1, 1, 0, DB.lock and 0 or 0.25)
 end
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2-alpha
+
+- Fixed `ForeverTimers.lua:158: attempt to call a nil value` on first bar:
+  this client's frames have no `RegisterForClicks`. Where it exists the bar
+  takes right-clicks only; where it does not, bars take the mouse only while
+  unlocked, so left clicks are never eaten in normal play.
+
 ## 0.1.1-alpha
 
 - Fixed a load-time error on live Forever clients: the aura table names its id
