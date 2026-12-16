@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3-alpha
+
+- Fixed dragging: on clients without `RegisterForClicks` the bars themselves
+  took the mouse while unlocked, so the container never saw the drag. Bars no
+  longer take the mouse on those clients; `/ft lock` then `/ft` drag always
+  works.
+- Right-click blacklisting is replaced by `/ft hide <name>` on clients without
+  `RegisterForClicks`.
+- Dark shadow under the spell name and time text, so white text stays readable
+  over a bright fill.
+- A thin separator line between your buffs and your target's debuffs.
+
 ## 0.1.2-alpha
 
 - Fixed `ForeverTimers.lua:158: attempt to call a nil value` on first bar:

@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.2-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.3-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.2-alpha"
+local VERSION = "0.1.3-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -127,10 +127,14 @@ local bars = {}   -- [key] = bar, only for auras currently rendered
 
 -- Right-click blacklisting needs a mouse-enabled frame. Where RegisterForClicks
 -- exists (modern clients) the bar registers RightButtonUp only, so left clicks
--- fall through to the world. Where it does not, an enabled frame takes every
--- click, so bars only take the mouse while unlocked — left clicks stay free
--- whenever the player is actually playing.
+-- fall through to the world. Where it does not, an enabled frame would eat
+-- left clicks in normal play, so bars never take the mouse at all and
+-- blacklisting goes through /ft hide instead. Dragging stays free either way.
 local CAN_REGISTER_CLICKS = container.RegisterForClicks ~= nil
+
+local sepTex = container:CreateTexture(nil, "BACKGROUND")
+sepTex:SetColorTexture(1, 1, 1, 0.35)
+sepTex:Hide()
 
 local function getBar(index)
   local bar = pool[index]
@@ -159,13 +163,17 @@ local function getBar(index)
     bar.time = bar.bar:CreateFontString(nil, "OVERLAY")
     bar.time:SetPoint("RIGHT", -3, 0)
     bar.time:SetFont("Fonts\\FRIZQT__.TTF", 10, "OUTLINE")
-    -- Right-click = blacklist the spell, locked or not where the client
-    -- allows it. Left clicks are never consumed in normal play.
+    -- Dark shadow under both texts: white on a bright fill needs it to stay
+    -- readable mid-bar, where the fill is at its brightest.
+    for _, text in ipairs({ bar.label, bar.time }) do
+      text:SetShadowOffset(1, -1)
+      text:SetShadowColor(0, 0, 0, 1)
+    end
+    -- Right-click = blacklist the spell, on clients that support it. On
+    -- legacy clients bars never take the mouse; /ft hide does this instead.
     if CAN_REGISTER_CLICKS then
       bar:RegisterForClicks("RightButtonUp")
       bar:EnableMouse(true)
-    else
-      bar:EnableMouse(not on("lock"))
     end
     bar:SetScript("OnMouseUp", function(self, button)
       if button ~= "RightButton" then return end
@@ -243,6 +251,13 @@ render = function()
   local shown = math.min(n, limit)
   local anyTimed = false
   local wanted = {}   -- [key] = true, for the bars-map cleanup below
+  -- The first harmful bar among those shown gets a thin separator above it,
+  -- so "on me" and "on my target" never blur together.
+  local sepIndex
+  for i = 1, shown do
+    if sortScratch[i].aura.isHarmful then sepIndex = i break end
+  end
+  local sepGap = sepIndex and 3 or 0
   for i = 1, shown do
     local entry = sortScratch[i]
     wanted[entry.key] = true
@@ -257,7 +272,8 @@ render = function()
     bar:SetWidth(w)
     bar:SetHeight(h)
     bar.bar:SetHeight(h)
-    bar:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -((i - 1) * (h + 2)))
+    bar:SetPoint("TOPLEFT", container, "TOPLEFT", 0,
+      -((i - 1) * (h + 2) + (sepIndex and i >= sepIndex and sepGap or 0)))
     bar:SetFrameLevel(container:GetFrameLevel() + i)
     if aura.expirationTime and aura.expirationTime > 0 then
       bar.timed = true
@@ -281,7 +297,17 @@ render = function()
   end
   for i = 1, n do sortScratch[i] = nil end
 
-  container:SetSize(w, math.max(1, shown) * (h + 2) - 2)
+  if sepIndex then
+    sepTex:Show()
+    sepTex:SetWidth(w)
+    sepTex:SetHeight(1)
+    sepTex:SetPoint("TOPLEFT", container, "TOPLEFT", 0,
+      -((sepIndex - 1) * (h + 2) + 1))
+  else
+    sepTex:Hide()
+  end
+
+  container:SetSize(w, shown * (h + 2) - 2 + sepGap)
   container:SetScale(num("scale"))
   if n > 0 then
     container:Show()
@@ -332,9 +358,6 @@ local function setLock(locked)
   DB.lock = locked and true or false
   container:EnableMouse(not DB.lock)
   container:RegisterForDrag(DB.lock and nil or "LeftButton")
-  if not CAN_REGISTER_CLICKS then
-    for _, bar in ipairs(pool) do bar:EnableMouse(not DB.lock) end
-  end
   moverPad:SetColorTexture(1, 1, 0, DB.lock and 0 or 0.25)
 end
 
@@ -418,6 +441,29 @@ SlashCmdList.FOREVERTIMERS = function(msg)
     else
       P("Usage: /ft " .. cmd .. " <number>")
     end
+  elseif cmd == "hide" then
+    local name = msg:match("^%s*%S+%s+(.+)")
+    if not name then
+      P("Usage: /ft hide <part of the spell name>")
+    else
+      local needle = name:lower()
+      local hits = {}
+      for group in pairs(GROUPS) do
+        for _, aura in pairs(seen[group] or {}) do
+          local n = aura.name and aura.name:lower()
+          if n and n:find(needle, 1, true) and not DB.black[aura.spellId] then
+            DB.black[aura.spellId] = aura.name
+            hits[#hits + 1] = aura.name
+          end
+        end
+      end
+      if hits[1] then
+        P("Hidden: " .. table.concat(hits, ", ") .. " (back with /ft showall)")
+        scanAll()
+      else
+        P("No visible spell matches that name")
+      end
+    end
   elseif cmd == "showall" then
     local count = 0
     for _ in pairs(DB.black) do count = count + 1 end
@@ -430,7 +476,7 @@ SlashCmdList.FOREVERTIMERS = function(msg)
     container:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
     P("Position reset")
   else
-    P(VERSION .. " - /ft on|off|buffs|debuffs|lock|scale|width|height|maxbars|showall|reset")
+    P(VERSION .. " - /ft on|off|buffs|debuffs|lock|hide <name>|scale|width|height|maxbars|showall|reset")
   end
   render()
 end
@@ -440,7 +486,7 @@ end
 ns.DB = function() return DB end
 ns.test = {
   scan = scan, scanAll = scanAll, render = render, tick = tick,
-  seen = seen, bars = bars, pool = pool, GROUPS = GROUPS,
+  seen = seen, bars = bars, pool = pool, GROUPS = GROUPS, sep = sepTex,
   fire = function(event, ...) f:GetScript("OnEvent")(f, event, ...) end,
   setLock = function(v) setLock(v) end,
 }

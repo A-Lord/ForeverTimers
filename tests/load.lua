@@ -61,6 +61,8 @@ local function fakeFrame(parent)
     function fs:SetText(t) self.text = t end
     function fs:SetFont() end
     function fs:SetJustifyH() end
+    function fs:SetShadowOffset() end
+    function fs:SetShadowColor() end
     return fs
   end
   if parent then parent.children[#parent.children + 1] = fr end
@@ -120,15 +122,17 @@ ns.test.fire("ADDON_LOADED", "ForeverTimers")
 assert(ns.DB() and ns.DB().maxBars == 10, "defaults applied")
 ns.test.fire("PLAYER_ENTERING_WORLD")
 assert(container.visible, "container shows with auras")
--- container.children[1] is the mover pad; the rest are pool bars.
+-- Pool bars report their own visibility; container children also hold the
+-- mover pad and the separator texture, so they are not counted here.
 local function shownBars()
   local n = 0
-  for i = 2, #container.children do
-    if container.children[i].visible then n = n + 1 end
+  for _, bar in ipairs(ns.test.pool) do
+    if bar.visible then n = n + 1 end
   end
   return n
 end
 assert(shownBars() == 3, "three bars shown, got " .. shownBars())
+assert(ns.test.sep.visible, "separator shows above the first debuff")
 
 -- Sorting: Rip (409) before Omen (1300) before the permanent Mark.
 local pool = ns.test.pool
@@ -156,6 +160,7 @@ ns.test.fire("UNIT_AURA", "target")
 for i = 1, #queued do queued[i]() end
 queued = {}
 assert(shownBars() == 2, "only player bars left, got " .. shownBars())
+assert(not ns.test.sep.visible, "separator hides with no debuffs")
 assert(not ns.test.seen.target["target:13"], "dropped aura left the seen set")
 
 -- Omen runs out and falls off the unit: the last timed bar goes, the
@@ -174,7 +179,7 @@ auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
   expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
 fakeTarget = true
 ns.test.fire("PLAYER_TARGET_CHANGED")
-for k,v in pairs(ns.test.seen.target) do print("SEEN", k, v.name, v.expirationTime) end for i,p in ipairs(pool) do print("POOL", i, p.visible and p.aura and p.aura.spellId or "-") end assert(pool[1].aura.spellId == 3, "new Rip rendered first")
+assert(pool[1].aura.spellId == 3, "new Rip rendered first")
 pool[1].scripts.OnMouseUp(pool[1], "LeftButton")
 assert(not ns.DB().black[3], "left click does not blacklist")
 pool[1].scripts.OnMouseUp(pool[1], "RightButton")
@@ -193,6 +198,16 @@ C_UnitAuras.GetAuraDataByIndex = function() error("not available") end
 ns.test.scan("target")
 assert(ns.test.seen.target["target:14"], "failed scan keeps the previous set")
 
+-- Back to a working client for the command tests.
+C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
+  local list = auras[unit]
+  local a = list and list[i]
+  if not a then return nil end
+  if filter == "HELPFUL" and a.isHarmful then return nil end
+  if filter == "HARMFUL" and not a.isHarmful then return nil end
+  return a
+end
+
 -- /ft off hides everything, /ft on brings it back, settings parse.
 SlashCmdList.FOREVERTIMERS("off")
 assert(not container.visible, "/ft off hides the container")
@@ -200,6 +215,14 @@ SlashCmdList.FOREVERTIMERS("on")
 SlashCmdList.FOREVERTIMERS("maxbars 1")
 assert(shownBars() == 1, "maxbars cuts the sorted list")
 SlashCmdList.FOREVERTIMERS("maxbars 10")
+SlashCmdList.FOREVERTIMERS("hide Rip")
+assert(ns.DB().black[3] == "Rip", "/ft hide blacklists by name")
+assert(said[#said]:find("Rip", 1, true), "hide reported")
+assert(shownBars() == 1, "hidden spell left the list")
+ns.DB().black = {}
+ns.test.scanAll()
+SlashCmdList.FOREVERTIMERS("hide Nope")
+assert(not ns.DB().black[1] and not ns.DB().black[3], "hide with no match changes nothing")
 SlashCmdList.FOREVERTIMERS("badcmd")
 assert(said[#said]:find("on|off", 1, true), "unknown command prints usage")
 

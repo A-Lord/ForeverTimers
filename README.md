@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.1.2-alpha
+# ForeverTimers (WoW Forever) v0.1.3-alpha
 
 Lightweight timer bars for your buffs and your target's debuffs. Zero config,
 near-zero cost: one frame, one bar pool, and an OnUpdate that runs only while a
@@ -31,7 +31,8 @@ Copy the `ForeverTimers` folder into `Interface\AddOns\`. Works on WoW Forever
 | `/ft on` / `/ft off` | master switch |
 | `/ft buffs` | toggle your buffs |
 | `/ft debuffs` | toggle target debuffs |
-| `/ft lock` | locked = right-click still blacklists, drags don't move it; unlocked = drag the yellow pad |
+| `/ft lock` | locked = bars ignore the mouse; unlocked = drag the yellow pad to move |
+| `/ft hide <name>` | hide every visible spell matching that name (right-click a bar on clients that support it) |
 | `/ft scale 0.5-3` | UI scale of the block |
 | `/ft width 200` | bar row width |
 | `/ft height 15` | bar row height |
