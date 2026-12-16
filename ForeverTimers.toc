@@ -4,7 +4,7 @@
 ## Title: ForeverTimers
 ## Notes: Lightweight timer bars for your buffs and your target's debuffs. Zero config, near-zero cost.
 ## Author: Sildor
-## Version: 0.2.0-alpha
+## Version: 0.3.0-alpha
 ## SavedVariables: ForeverTimersDB
 ## IconTexture: Interface\AddOns\ForeverTimers\icon
 

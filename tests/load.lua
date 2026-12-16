@@ -1,6 +1,7 @@
 -- Loads ForeverTimers.lua against fake frames and a fake C_UnitAuras, then
--- drives the whole path: events in, scans out, bars sorted, timers ticked,
--- blacklist and right-click working. Everything runs on a controllable clock.
+-- drives the whole path: events in, scans out, both blocks sorted, timers
+-- ticked, own-cast timing under the lockdown, blacklist and slash commands.
+-- Everything runs on a controllable clock.
 local now = 400
 GetTime = function() return now end
 
@@ -9,7 +10,7 @@ C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end }
 SlashCmdList = {}
 
 -- A fake frame: records scripts, visibility, text. Enough surface for the
--- addon's one container, its bar pool and its textures.
+-- addon's blocks, their bar pools and their textures.
 local function fakeFrame(parent)
   local fr = {
     visible = false,
@@ -81,17 +82,21 @@ UIParent = fakeFrame(nil)
 local fakeTarget = true
 UnitExists = function(u) return u == "player" or (fakeTarget and u == "target") end
 
--- The event frame is the first one created. The container is the second.
-local eventFrame, container, dragPad
+-- The event frame is created first, then the CAN_REGISTER_CLICKS probe; then
+-- the buff block (frame + drag pad) and the debuff block (frame + drag pad).
+local eventFrame, buffsFrame, buffsDrag, debuffsFrame, debuffsDrag
 
 local said, realPrint = {}, print
 print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
 
 assert(loadfile("ForeverTimers.lua"))("ForeverTimers", {})
 local ns = _G.ForeverTimers
-eventFrame, container, dragPad = frames[1], frames[2], frames[3]
-assert(eventFrame and container and dragPad and dragPad.scripts.OnDragStart,
+eventFrame, buffsFrame, buffsDrag, debuffsFrame, debuffsDrag =
+  frames[1], frames[3], frames[4], frames[5], frames[6]
+assert(eventFrame and buffsDrag and debuffsDrag
+  and buffsDrag.scripts.OnDragStart and debuffsDrag.scripts.OnDragStart,
   "frames created in toc order")
+local blocks = ns.test.blocks
 
 -- Fake auras. Player carries a long buff and a permanent buff; the target
 -- carries a short bleed. auraInstanceID is the field the live client sends;
@@ -120,90 +125,105 @@ C_UnitAuras = {
   end,
 }
 
--- Login: DB defaults appear, both groups scan, three bars render sorted.
+-- Login: DB defaults appear, both groups scan, each block renders its own.
 ns.test.fire("ADDON_LOADED", "ForeverTimers")
 assert(ns.DB() and ns.DB().maxBars == 10, "defaults applied")
 ns.test.fire("PLAYER_ENTERING_WORLD")
-assert(container.visible, "container shows with auras")
--- Pool bars report their own visibility; container children also hold the
--- mover pad and the separator texture, so they are not counted here.
+assert(buffsFrame.visible and debuffsFrame.visible, "both blocks show with auras")
+
 local function shownBars()
   local n = 0
-  for _, bar in ipairs(ns.test.pool) do
-    if bar.visible then n = n + 1 end
+  for _, block in pairs(blocks) do
+    for _, bar in ipairs(block.pool) do
+      if bar.visible then n = n + 1 end
+    end
   end
   return n
 end
 assert(shownBars() == 3, "three bars shown, got " .. shownBars())
-assert(ns.test.sep.visible, "separator shows above the first debuff")
 
--- Sorting: Rip (409) before Omen (1300) before the permanent Mark.
-local pool = ns.test.pool
-assert(pool[1].aura.spellId == 3 and pool[2].aura.spellId == 2 and pool[3].aura.spellId == 1,
-  "sorted soonest-expiry first, permanent last")
-assert(pool[3].timed == false and pool[1].timed == true, "permanence detected")
-assert(pool[1].time.text == "9.0", "time text at t=400 for exp 409, got " .. tostring(pool[1].time.text))
-assert(ns.test.bars["target:13"] == pool[1], "bars map keyed by group and instance")
+-- Blocks do not mix: the player's auras stay in the buff block, Rip in the
+-- debuff block, each sorted on its own.
+local bp, dp = blocks.player.pool, blocks.target.pool
+assert(bp[1].aura.spellId == 2 and bp[2].aura.spellId == 1,
+  "buff block sorted timed before permanent")
+assert(dp[1].aura.spellId == 3, "debuff block carries the target's bleed")
+assert(blocks.player.bars["player:12"] == bp[1], "bars map keyed by group and instance")
+assert(blocks.target.bars["target:13"] == dp[1], "bars map keyed by group and instance")
+assert(dp[1].time.text == "9.0", "time text at t=400 for exp 409, got " .. tostring(dp[1].time.text))
 
 -- Tick: the fill shrinks, then the expired bar drops and a re-render follows.
 now = 408.5
-ns.test.tick()
-assert(pool[1].time.text == "0.5", "tick updates remaining, got " .. tostring(pool[1].time.text))
-assert(pool[1].bar.value < 0.1, "fill nearly empty")
+debuffsFrame.scripts.OnUpdate()
+assert(dp[1].time.text == "0.5", "tick updates remaining, got " .. tostring(dp[1].time.text))
+assert(dp[1].bar.value < 0.1, "fill nearly empty")
 now = 409.5
-ns.test.tick()
-assert(pool[1].aura.spellId == 2, "expired Rip dropped, Omen promoted")
+debuffsFrame.scripts.OnUpdate()
+assert(not debuffsFrame.visible, "debuff block hides with nothing left")
 assert(shownBars() == 2, "two bars after expiry")
 
--- Target dies and every aura falls off: target bars vanish, the player's two
--- remain. The target group is gone from the seen set.
+-- Target dies and every aura falls off: the debuff block stays hidden while
+-- the buff block keeps the player's two. The target group is gone.
 for i = 1, #auras.target do auras.target[i] = nil end
 fakeTarget = false
 ns.test.fire("UNIT_AURA", "target")
-for i = 1, #queued do queued[i]() end
-queued = {}
 assert(shownBars() == 2, "only player bars left, got " .. shownBars())
-assert(not ns.test.sep.visible, "separator hides with no debuffs")
+assert(not debuffsFrame.visible, "debuff block hidden without a target")
 assert(not ns.test.seen.target["target:13"], "dropped aura left the seen set")
 
 -- Omen runs out and falls off the unit: the last timed bar goes, the
--- OnUpdate unhooks itself, and the container stays up for the permanent Mark.
+-- OnUpdate unhooks itself, and the buff block stays up for the permanent Mark.
 now = 1301
 table.remove(auras.player, 2)
-ns.test.tick()
+buffsFrame.scripts.OnUpdate()
 ns.test.fire("UNIT_AURA", "player")
-for i = 1, #queued do queued[i]() end
-queued = {}
-assert(shownBars() == 1 and pool[1].aura.spellId == 1, "permanent buff survives")
-assert(not container:GetScript("OnUpdate"), "OnUpdate cleared with nothing timed left")
+assert(shownBars() == 1 and blocks.player.pool[1].aura.spellId == 1, "permanent buff survives")
+assert(not buffsFrame:GetScript("OnUpdate"), "OnUpdate cleared with nothing timed left")
 
--- Combat update path: a burst inside the scan cooldown is deferred, and the
--- next tick catches it up. This is the path combat relies on, since queued
--- C_Timer callbacks cannot be trusted there.
-now = 1301
-auras.player[2] = { name = "Thorns", spellId = 4, icon = "i4", duration = 0,
-  expirationTime = 0, auraInstanceID = 15, isHarmful = false }
-ns.test.fire("UNIT_AURA", "player")
-assert(shownBars() == 1, "burst inside the cooldown defers")
-now = 1301.06
-ns.test.tick()
-assert(shownBars() == 2, "tick catches up the deferred scan")
-assert(ns.test.seen.player["player:15"], "deferred scan read the new aura")
+-- The in-combat aura lockdown: while secrets are active the scan keeps the
+-- last known set; the moment they lift, the next event updates.
+C_Secrets = { ShouldAurasBeSecret = function() return true end }
+auras.target[1] = { name = "Faerie Fire", spellId = 4, icon = "i4", duration = 40,
+  expirationTime = now + 40, auraInstanceID = 15, isHarmful = true }
+ns.test.fire("UNIT_AURA", "target")
+assert(not ns.test.seen.target["target:15"], "locked-down scan keeps the old set")
+C_Secrets.ShouldAurasBeSecret = function() return false end
+now = 1301.2
+fakeTarget = true
+ns.test.fire("UNIT_AURA", "target")
+debuffsFrame.scripts.OnUpdate()
+assert(ns.test.seen.target["target:15"], "scan resumes when the lockdown lifts")
+assert(debuffsFrame.visible, "debuff block back with a target")
+
+-- Own casts: the sanctioned combat workaround. Durations are learned from
+-- real reads; UNIT_SPELLCAST_SUCCEEDED starts a synthetic bar even under the
+-- lockdown, and it retires any stale real bar for the same spell.
+assert(ns.DB().learned[3] and ns.DB().learned[3].duration == 12,
+  "cast durations learned from scans")
+C_Secrets = { ShouldAurasBeSecret = function() return true end }
+now = 1313.5
+ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 3)
+assert(blocks.target.bars["cast:3"], "own cast shows a synthetic bar in combat")
+assert(dp[1].aura.spellId == 3 and dp[1].time.text == "12.0",
+  "synthetic bar timed from the learned duration")
+C_Secrets.ShouldAurasBeSecret = function() return false end
+auras.target[2] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
+  expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
+now = 1313.6
+ns.test.fire("UNIT_AURA", "target")
+debuffsFrame.scripts.OnUpdate()
+assert(ns.test.seen.target["target:14"], "real aura back after the lockdown")
+assert(not blocks.target.bars["cast:3"], "synthetic bar yielded to the real one")
+C_Secrets = nil
 
 -- Blacklist through a right-click, locked or not.
-auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
-  expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
-fakeTarget = true
-ns.test.fire("PLAYER_TARGET_CHANGED")
-assert(pool[1].aura.spellId == 3, "new Rip rendered first")
-pool[1].scripts.OnMouseUp(pool[1], "LeftButton")
+assert(dp[1].aura.spellId == 3, "new Rip rendered first")
+dp[1].scripts.OnMouseUp(dp[1], "LeftButton")
 assert(not ns.DB().black[3], "left click does not blacklist")
-pool[1].scripts.OnMouseUp(pool[1], "RightButton")
+dp[1].scripts.OnMouseUp(dp[1], "RightButton")
 assert(ns.DB().black[3] == "Rip", "right click blacklists")
 assert(said[#said]:find("Rip", 1, true), "blacklist reported")
 ns.test.fire("UNIT_AURA", "target")
-for i = 1, #queued do queued[i]() end
-queued = {}
 assert(not ns.test.seen.target["target:14"], "blacklisted aura left the seen set")
 ns.DB().black = {}
 ns.test.scanAll()
@@ -214,7 +234,7 @@ C_UnitAuras.GetAuraDataByIndex = function() error("not available") end
 ns.test.scan("target")
 assert(ns.test.seen.target["target:14"], "failed scan keeps the previous set")
 
--- Back to a working client for the lockdown and command tests.
+-- Back to a working client for the command tests.
 C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
   local list = auras[unit]
   local a = list and list[i]
@@ -224,60 +244,34 @@ C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
   return a
 end
 
--- The in-combat aura lockdown: while secrets are active the scan keeps the
--- last known set; the moment they lift, the next event updates.
-C_Secrets = { ShouldAurasBeSecret = function() return true end }
-auras.target[2] = { name = "Faerie Fire", spellId = 4, icon = "i4", duration = 40,
-  expirationTime = now + 40, auraInstanceID = 15, isHarmful = true }
-ns.test.fire("UNIT_AURA", "target")
-assert(not ns.test.seen.target["target:15"], "locked-down scan keeps the old set")
-C_Secrets.ShouldAurasBeSecret = function() return false end
-now = 1301.2
-ns.test.fire("UNIT_AURA", "target")
-ns.test.tick()
-assert(ns.test.seen.target["target:15"], "scan resumes when the lockdown lifts")
-C_Secrets = nil
-
--- Own casts: the sanctioned combat workaround. Durations are learned from
--- real reads; UNIT_SPELLCAST_SUCCEEDED starts a synthetic bar even under the
--- lockdown, and it retires any stale real bar for the same spell.
-assert(ns.DB().learned[3] and ns.DB().learned[3].duration == 12,
-  "cast durations learned from scans")
-C_Secrets = { ShouldAurasBeSecret = function() return true end }
-now = 1313.5
-ns.test.tick()   -- Rip's bar runs out; the lockdown blocks any rescan
-assert(not ns.test.bars["target:14"], "expired bar dropped during lockdown")
-ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 3)
-assert(ns.test.bars["cast:3"], "own cast shows a synthetic bar in combat")
-assert(pool[1].aura.spellId == 3 and pool[1].time.text == "12.0",
-  "synthetic bar timed from the learned duration")
-C_Secrets.ShouldAurasBeSecret = function() return false end
-auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
-  expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
-now = 1313.6
-ns.test.fire("UNIT_AURA", "target")
-ns.test.tick()
-assert(ns.test.seen.target["target:14"], "real aura back after the lockdown")
-assert(not ns.test.bars["cast:3"], "synthetic bar yielded to the real one")
-C_Secrets = nil
-
 -- /ft off hides everything, /ft on brings it back, settings parse.
 SlashCmdList.FOREVERTIMERS("off")
-assert(not container.visible, "/ft off hides the container")
+assert(not buffsFrame.visible and not debuffsFrame.visible, "/ft off hides both blocks")
 SlashCmdList.FOREVERTIMERS("on")
 SlashCmdList.FOREVERTIMERS("maxbars 1")
-assert(shownBars() == 1, "maxbars cuts the sorted list")
+assert(shownBars() == 2, "maxbars cuts each block's sorted list")
 SlashCmdList.FOREVERTIMERS("maxbars 10")
 SlashCmdList.FOREVERTIMERS("hide Rip")
 assert(ns.DB().black[3] == "Rip", "/ft hide blacklists by name")
 assert(said[#said]:find("Rip", 1, true), "hide reported")
-assert(shownBars() == 3, "hidden spell left the list")
+assert(shownBars() == 2, "hidden spell left the list")
 ns.DB().black = {}
 ns.test.scanAll()
 SlashCmdList.FOREVERTIMERS("hide Nope")
 assert(not ns.DB().black[1] and not ns.DB().black[3], "hide with no match changes nothing")
+
+-- Dragging saves a position per block, /ft reset clears them both.
+buffsDrag.scripts.OnDragStart(buffsDrag)
+buffsDrag.scripts.OnDragStop(buffsDrag)
+assert(ns.DB().pos and ns.DB().pos.player, "buff block position saved")
+debuffsDrag.scripts.OnDragStart(debuffsDrag)
+debuffsDrag.scripts.OnDragStop(debuffsDrag)
+assert(ns.DB().pos.target, "debuff block position saved")
+SlashCmdList.FOREVERTIMERS("reset")
+assert(ns.DB().pos == nil, "reset clears both positions")
+
 SlashCmdList.FOREVERTIMERS("badcmd")
 assert(said[#said]:find("on|off", 1, true), "unknown command prints usage")
 
 print = realPrint
-print("load, scan, sort, tick, expiry, blacklist, slash commands OK")
+print("blocks, scan, sort, tick, lockdown, own casts, blacklist, drag, slash OK")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0-alpha
+
+- **Two independent blocks instead of one:** your buffs in one, your dots and
+  other debuffs on the target in the other. Each block moves, saves its own
+  position, and hides on its own — park the debuff row next to your target
+  frame and the buff block wherever you like.
+- `/ft maxbars` now caps each block's list; `/ft reset` clears both positions;
+  old single-block positions carry over to the buff block.
+
 ## 0.2.0-alpha
 
 - **Own casts now show in combat.** Each timed spell's duration is learned
