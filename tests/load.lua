@@ -89,17 +89,19 @@ eventFrame, container = frames[1], frames[2]
 assert(eventFrame and container and container.scripts.OnDragStart, "frames created in toc order")
 
 -- Fake auras. Player carries a long buff and a permanent buff; the target
--- carries a short bleed. instanceIDs are unique and stable per application.
+-- carries a short bleed. auraInstanceID is the field the live client sends;
+-- one legacy instanceID spell covers the fallback. IDs are unique and stable
+-- per application.
 local auras = {
   player = {
     { name = "Mark of the Wild", spellId = 1, icon = "i1", duration = 0, expirationTime = 0,
       instanceID = 11, isHarmful = false },
     { name = "Omen of Clarity", spellId = 2, icon = "i2", duration = 900, expirationTime = 1300,
-      instanceID = 12, isHarmful = false },
+      auraInstanceID = 12, isHarmful = false },
   },
   target = {
     { name = "Rip", spellId = 3, icon = "i3", duration = 12, expirationTime = 409,
-      instanceID = 13, isHarmful = true },
+      auraInstanceID = 13, isHarmful = true },
   },
 }
 C_UnitAuras = {
@@ -169,7 +171,7 @@ assert(not container:GetScript("OnUpdate"), "OnUpdate cleared with nothing timed
 
 -- Blacklist through a right-click, locked or not.
 auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
-  expirationTime = now + 12, instanceID = 14, isHarmful = true }
+  expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
 fakeTarget = true
 ns.test.fire("PLAYER_TARGET_CHANGED")
 for k,v in pairs(ns.test.seen.target) do print("SEEN", k, v.name, v.expirationTime) end for i,p in ipairs(pool) do print("POOL", i, p.visible and p.aura and p.aura.spellId or "-") end assert(pool[1].aura.spellId == 3, "new Rip rendered first")

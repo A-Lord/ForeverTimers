@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.0-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.1-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.0-alpha"
+local VERSION = "0.1.1-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -74,7 +74,11 @@ local function scan(group)
       break
     end
     if not aura then break end
-    if not DB.black[aura.spellId] then fresh[aura.instanceID] = aura end
+    -- The aura table names its id auraInstanceID on current clients and
+    -- instanceID on older ones. Accept either; without one the aura has no
+    -- stable key, so it is skipped rather than written to a nil index.
+    local id = aura.auraInstanceID or aura.instanceID
+    if id and not DB.black[aura.spellId] then fresh[id] = aura end
   end
   if not ok then return end
   local old = seen[group] or {}

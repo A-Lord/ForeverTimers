@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1-alpha
+
+- Fixed a load-time error on live Forever clients: the aura table names its id
+  `auraInstanceID`, not `instanceID`. Both spellings are now accepted.
+
 ## 0.1.0-alpha
 
 First release.
