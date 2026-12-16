@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.3-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.4-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.3-alpha"
+local VERSION = "0.1.4-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -120,6 +120,8 @@ end
 local container = CreateFrame("Frame", "ForeverTimersFrame", UIParent)
 container:SetFrameStrata("LOW")
 container:SetClampedToScreen(true)
+-- StartMoving refuses to run unless the frame was marked movable up front.
+container:SetMovable(true)
 container:Hide()
 
 local pool = {}

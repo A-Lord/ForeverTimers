@@ -32,6 +32,7 @@ local function fakeFrame(parent)
   function fr:GetFrameLevel() return 0 end
   function fr:SetScale() end
   function fr:SetClampedToScreen() end
+  function fr:SetMovable() end
   function fr:EnableMouse() end
   function fr:RegisterForDrag() end
   function fr:RegisterForClicks() end

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4-alpha
+
+- Fixed dragging for real: the frame was never marked `SetMovable`, so
+  `StartMoving` errored with "Frame is not movable". Unlock with `/ft lock`
+  and drag the yellow pad.
+
 ## 0.1.3-alpha
 
 - Fixed dragging: on clients without `RegisterForClicks` the bars themselves
