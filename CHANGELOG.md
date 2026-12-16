@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6-alpha
+
+- Fixed combat updates: this client does not reliably run queued C_Timer
+  callbacks in combat, and every aura update went through one. The debounce
+  is now a GetTime cooldown applied on the event itself, with any deferred
+  scan caught up in the existing OnUpdate tick. No timers in the hot path.
+
 ## 0.1.5-alpha
 
 - Dragging now works anywhere on the block, not only in the gaps between

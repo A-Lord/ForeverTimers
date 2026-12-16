@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.1.5-alpha
+# ForeverTimers (WoW Forever) v0.1.6-alpha
 
 Lightweight timer bars for your buffs and your target's debuffs. Zero config,
 near-zero cost: one frame, one bar pool, and an OnUpdate that runs only while a

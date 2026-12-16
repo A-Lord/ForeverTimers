@@ -1,4 +1,4 @@
--- ForeverTimers v0.1.5-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.1.6-alpha (WoW Forever 1.60.1)
 -- Lightweight timer bars for your buffs and your target's debuffs.
 -- One frame, one bar pool, one OnUpdate that runs only while a timed bar is on screen.
 -- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is never a stale timer.
@@ -7,7 +7,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.1.5-alpha"
+local VERSION = "0.1.6-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render/tick are assigned below; every caller sees the
@@ -56,7 +56,6 @@ local GROUPS = {
 }
 
 local seen    = {}   -- [group] = { key = auraSnapshot }
-local scanGen = {}   -- [group] = generation, so a queued debounce never scans twice
 
 -- Reads every aura of one unit and diffs it into seen[group]. C_UnitAuras.
 -- GetAuraDataByIndex is the pcall'd entry point: if the client refuses
@@ -92,18 +91,38 @@ local function scan(group)
   seen[group] = old
 end
 
--- UNIT_AURA can fire several times a frame. A 0.05s debounce collapses the
--- burst into one scan; the generation makes a queued callback for a unit that
--- already rescanned a no-op.
+-- UNIT_AURA can fire several times a frame. Scans are throttled with a
+-- GetTime cooldown instead of C_Timer: some clients do not run queued
+-- C_Timer callbacks in combat, and combat is exactly when these bars must
+-- update. The event scans immediately when the cooldown allows; the OnUpdate
+-- tick picks up any scan that was deferred by a burst.
+local SCAN_GAP = 0.05
+local dirtyGroup = {}    -- [group] = true, a scan is wanted
+local lastScanTime = {}  -- [group] = GetTime of the last scan
+
+local function scanIfDue(group, now)
+  if not DB or not dirtyGroup[group] then return false end
+  if now - (lastScanTime[group] or 0) < SCAN_GAP then return false end
+  lastScanTime[group] = now
+  dirtyGroup[group] = nil
+  scan(group)
+  return true
+end
+
 local function markDirty(group)
   if not DB then return end
-  scanGen[group] = (scanGen[group] or 0) + 1
-  local gen = scanGen[group]
-  C_Timer.After(0.05, function()
-    if scanGen[group] ~= gen then return end
-    scan(group)
-    render()
-  end)
+  dirtyGroup[group] = true
+  if scanIfDue(group, GetTime()) then render() end
+end
+
+-- Called from tick(): any scan deferred by a burst happens here.
+local function scanDue()
+  local now = GetTime()
+  local due = false
+  for group in pairs(GROUPS) do
+    if scanIfDue(group, now) then due = true end
+  end
+  return due
 end
 
 -- Scan both groups fully (login, /reload, target change).
@@ -324,6 +343,12 @@ end
 -- it the moment the list is all-permanent or empty. A bar past its expiry is
 -- dropped here (the aura usually vanished first, which re-renders instead).
 tick = function()
+  -- A burst of UNIT_AURA events may have deferred a scan past its cooldown;
+  -- this is where it happens, so combat updates never wait for the next event.
+  if scanDue() then
+    render()
+    return
+  end
   local now = GetTime()
   local expired
   for key, bar in pairs(bars) do

@@ -177,6 +177,19 @@ queued = {}
 assert(shownBars() == 1 and pool[1].aura.spellId == 1, "permanent buff survives")
 assert(not container:GetScript("OnUpdate"), "OnUpdate cleared with nothing timed left")
 
+-- Combat update path: a burst inside the scan cooldown is deferred, and the
+-- next tick catches it up. This is the path combat relies on, since queued
+-- C_Timer callbacks cannot be trusted there.
+now = 1301
+auras.player[2] = { name = "Thorns", spellId = 4, icon = "i4", duration = 0,
+  expirationTime = 0, auraInstanceID = 15, isHarmful = false }
+ns.test.fire("UNIT_AURA", "player")
+assert(shownBars() == 1, "burst inside the cooldown defers")
+now = 1301.06
+ns.test.tick()
+assert(shownBars() == 2, "tick catches up the deferred scan")
+assert(ns.test.seen.player["player:15"], "deferred scan read the new aura")
+
 -- Blacklist through a right-click, locked or not.
 auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
   expirationTime = now + 12, auraInstanceID = 14, isHarmful = true }
@@ -221,7 +234,7 @@ SlashCmdList.FOREVERTIMERS("maxbars 10")
 SlashCmdList.FOREVERTIMERS("hide Rip")
 assert(ns.DB().black[3] == "Rip", "/ft hide blacklists by name")
 assert(said[#said]:find("Rip", 1, true), "hide reported")
-assert(shownBars() == 1, "hidden spell left the list")
+assert(shownBars() == 2, "hidden spell left the list")
 ns.DB().black = {}
 ns.test.scanAll()
 SlashCmdList.FOREVERTIMERS("hide Nope")
