@@ -1,0 +1,11 @@
+## Interface: 16001
+## AllowLoadGameType: forever, camelot
+## ExcludeLoadGameType: standard, classic
+## Title: ForeverTimers
+## Notes: Lightweight timer bars for your buffs and your target's debuffs. Zero config, near-zero cost.
+## Author: Sildor
+## Version: 0.1.0-alpha
+## SavedVariables: ForeverTimersDB
+## IconTexture: Interface\AddOns\ForeverTimers\icon
+
+ForeverTimers.lua

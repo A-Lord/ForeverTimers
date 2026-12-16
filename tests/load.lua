@@ -1,0 +1,205 @@
+-- Loads ForeverTimers.lua against fake frames and a fake C_UnitAuras, then
+-- drives the whole path: events in, scans out, bars sorted, timers ticked,
+-- blacklist and right-click working. Everything runs on a controllable clock.
+local now = 400
+GetTime = function() return now end
+
+local queued = {}
+C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end }
+SlashCmdList = {}
+
+-- A fake frame: records scripts, visibility, text. Enough surface for the
+-- addon's one container, its bar pool and its textures.
+local function fakeFrame(parent)
+  local fr = {
+    visible = false,
+    children = {},
+    scripts = {},
+  }
+  function fr:SetScript(k, fn) self.scripts[k] = fn end
+  function fr:GetScript(k) return self.scripts[k] end
+  function fr:Show() self.visible = true end
+  function fr:Hide() self.visible = false end
+  function fr:IsShown() return self.visible end
+  function fr:SetWidth(w) self.width = w end
+  function fr:SetHeight(h) self.height = h end
+  function fr:SetSize(w, h) self.width, self.height = w, h end
+  function fr:SetPoint() end
+  function fr:GetPoint() return "CENTER", parent, "CENTER", 0, 0 end
+  function fr:ClearAllPoints() end
+  function fr:SetFrameStrata() end
+  function fr:SetFrameLevel() end
+  function fr:GetFrameLevel() return 0 end
+  function fr:SetScale() end
+  function fr:SetClampedToScreen() end
+  function fr:EnableMouse() end
+  function fr:RegisterForDrag() end
+  function fr:RegisterForClicks() end
+  function fr:RegisterEvent() end
+  function fr:UnregisterEvent() end
+  function fr:StartMoving() end
+  function fr:StopMovingOrSizing() end
+  function fr:SetStatusBarColor() end
+  function fr:SetStatusBarTexture() end
+  function fr:SetMinMaxValues() end
+  function fr:SetValue(v) self.value = v end
+  function fr:GetStatusBarTexture()
+    local t = fakeFrame(self)
+    function t:SetAlpha() end
+    return t
+  end
+  function fr:CreateTexture()
+    local t = fakeFrame(self)
+    function t:SetColorTexture() end
+    function t:SetTexture() end
+    function t:SetTexCoord() end
+    function t:SetAllPoints() end
+    return t
+  end
+  function fr:CreateFontString()
+    local fs = fakeFrame(self)
+    function fs:SetText(t) self.text = t end
+    function fs:SetFont() end
+    function fs:SetJustifyH() end
+    return fs
+  end
+  if parent then parent.children[#parent.children + 1] = fr end
+  return fr
+end
+
+local frames = {}
+CreateFrame = function(_, name, parent)
+  local fr = fakeFrame(parent)
+  frames[#frames + 1] = fr
+  return fr
+end
+UIParent = fakeFrame(nil)
+local fakeTarget = true
+UnitExists = function(u) return u == "player" or (fakeTarget and u == "target") end
+
+-- The event frame is the first one created. The container is the second.
+local eventFrame, container
+
+local said, realPrint = {}, print
+print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
+
+assert(loadfile("ForeverTimers.lua"))("ForeverTimers", {})
+local ns = _G.ForeverTimers
+eventFrame, container = frames[1], frames[2]
+assert(eventFrame and container and container.scripts.OnDragStart, "frames created in toc order")
+
+-- Fake auras. Player carries a long buff and a permanent buff; the target
+-- carries a short bleed. instanceIDs are unique and stable per application.
+local auras = {
+  player = {
+    { name = "Mark of the Wild", spellId = 1, icon = "i1", duration = 0, expirationTime = 0,
+      instanceID = 11, isHarmful = false },
+    { name = "Omen of Clarity", spellId = 2, icon = "i2", duration = 900, expirationTime = 1300,
+      instanceID = 12, isHarmful = false },
+  },
+  target = {
+    { name = "Rip", spellId = 3, icon = "i3", duration = 12, expirationTime = 409,
+      instanceID = 13, isHarmful = true },
+  },
+}
+C_UnitAuras = {
+  GetAuraDataByIndex = function(unit, i, filter)
+    local list = auras[unit]
+    local a = list and list[i]
+    if not a then return nil end
+    if filter == "HELPFUL" and a.isHarmful then return nil end
+    if filter == "HARMFUL" and not a.isHarmful then return nil end
+    return a
+  end,
+}
+
+-- Login: DB defaults appear, both groups scan, three bars render sorted.
+ns.test.fire("ADDON_LOADED", "ForeverTimers")
+assert(ns.DB() and ns.DB().maxBars == 10, "defaults applied")
+ns.test.fire("PLAYER_ENTERING_WORLD")
+assert(container.visible, "container shows with auras")
+-- container.children[1] is the mover pad; the rest are pool bars.
+local function shownBars()
+  local n = 0
+  for i = 2, #container.children do
+    if container.children[i].visible then n = n + 1 end
+  end
+  return n
+end
+assert(shownBars() == 3, "three bars shown, got " .. shownBars())
+
+-- Sorting: Rip (409) before Omen (1300) before the permanent Mark.
+local pool = ns.test.pool
+assert(pool[1].aura.spellId == 3 and pool[2].aura.spellId == 2 and pool[3].aura.spellId == 1,
+  "sorted soonest-expiry first, permanent last")
+assert(pool[3].timed == false and pool[1].timed == true, "permanence detected")
+assert(pool[1].time.text == "9.0", "time text at t=400 for exp 409, got " .. tostring(pool[1].time.text))
+assert(ns.test.bars["target:13"] == pool[1], "bars map keyed by group and instance")
+
+-- Tick: the fill shrinks, then the expired bar drops and a re-render follows.
+now = 408.5
+ns.test.tick()
+assert(pool[1].time.text == "0.5", "tick updates remaining, got " .. tostring(pool[1].time.text))
+assert(pool[1].bar.value < 0.1, "fill nearly empty")
+now = 409.5
+ns.test.tick()
+assert(pool[1].aura.spellId == 2, "expired Rip dropped, Omen promoted")
+assert(shownBars() == 2, "two bars after expiry")
+
+-- Target dies and every aura falls off: target bars vanish, the player's two
+-- remain. The target group is gone from the seen set.
+for i = 1, #auras.target do auras.target[i] = nil end
+fakeTarget = false
+ns.test.fire("UNIT_AURA", "target")
+for i = 1, #queued do queued[i]() end
+queued = {}
+assert(shownBars() == 2, "only player bars left, got " .. shownBars())
+assert(not ns.test.seen.target["target:13"], "dropped aura left the seen set")
+
+-- Omen runs out and falls off the unit: the last timed bar goes, the
+-- OnUpdate unhooks itself, and the container stays up for the permanent Mark.
+now = 1301
+table.remove(auras.player, 2)
+ns.test.tick()
+ns.test.fire("UNIT_AURA", "player")
+for i = 1, #queued do queued[i]() end
+queued = {}
+assert(shownBars() == 1 and pool[1].aura.spellId == 1, "permanent buff survives")
+assert(not container:GetScript("OnUpdate"), "OnUpdate cleared with nothing timed left")
+
+-- Blacklist through a right-click, locked or not.
+auras.target[1] = { name = "Rip", spellId = 3, icon = "i3", duration = 12,
+  expirationTime = now + 12, instanceID = 14, isHarmful = true }
+fakeTarget = true
+ns.test.fire("PLAYER_TARGET_CHANGED")
+for k,v in pairs(ns.test.seen.target) do print("SEEN", k, v.name, v.expirationTime) end for i,p in ipairs(pool) do print("POOL", i, p.visible and p.aura and p.aura.spellId or "-") end assert(pool[1].aura.spellId == 3, "new Rip rendered first")
+pool[1].scripts.OnMouseUp(pool[1], "LeftButton")
+assert(not ns.DB().black[3], "left click does not blacklist")
+pool[1].scripts.OnMouseUp(pool[1], "RightButton")
+assert(ns.DB().black[3] == "Rip", "right click blacklists")
+assert(said[#said]:find("Rip", 1, true), "blacklist reported")
+ns.test.fire("UNIT_AURA", "target")
+for i = 1, #queued do queued[i]() end
+queued = {}
+assert(not ns.test.seen.target["target:14"], "blacklisted aura left the seen set")
+ns.DB().black = {}
+ns.test.scanAll()
+assert(ns.test.seen.target["target:14"], "clearing the blacklist brings it back")
+
+-- A unit the client cannot read right now (loading screen) keeps the old set.
+C_UnitAuras.GetAuraDataByIndex = function() error("not available") end
+ns.test.scan("target")
+assert(ns.test.seen.target["target:14"], "failed scan keeps the previous set")
+
+-- /ft off hides everything, /ft on brings it back, settings parse.
+SlashCmdList.FOREVERTIMERS("off")
+assert(not container.visible, "/ft off hides the container")
+SlashCmdList.FOREVERTIMERS("on")
+SlashCmdList.FOREVERTIMERS("maxbars 1")
+assert(shownBars() == 1, "maxbars cuts the sorted list")
+SlashCmdList.FOREVERTIMERS("maxbars 10")
+SlashCmdList.FOREVERTIMERS("badcmd")
+assert(said[#said]:find("on|off", 1, true), "unknown command prints usage")
+
+print = realPrint
+print("load, scan, sort, tick, expiry, blacklist, slash commands OK")

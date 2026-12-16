@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+
+      - name: Syntax check
+        run: |
+          for f in $(git ls-files '*.lua'); do luac5.1 -p "$f"; done
+
+      - name: Version strings agree
+        run: |
+          v=$(sed -n 's/^## Version:[[:space:]]*//p' ForeverTimers.toc | tr -d '\r')
+          echo "Version $v"
+          test -n "$v"
+          grep -qF -- "-- ForeverTimers v$v " ForeverTimers.lua || { echo "::error file=ForeverTimers.lua::header is not v$v"; exit 1; }
+          grep -qF "local VERSION = \"$v\"" ForeverTimers.lua || { echo "::error file=ForeverTimers.lua::VERSION is not $v"; exit 1; }
+          grep -qF "# ForeverTimers (WoW Forever) v$v" README.md || { echo "::error file=README.md::heading is not v$v"; exit 1; }
+
+      - name: Every Lua file is loaded by the .toc
+        run: |
+          for f in $(git ls-files '*.lua' | grep -v /); do
+            grep -qxF "$f" <(tr -d '\r' < ForeverTimers.toc) || { echo "::error file=ForeverTimers.toc::$f is not listed"; exit 1; }
+          done
+
+      - name: Regression suites
+        run: |
+          for t in tests/*.lua; do
+            echo "== $t"
+            lua5.1 "$t"
+          done
