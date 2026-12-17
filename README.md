@@ -1,26 +1,38 @@
-# ForeverTimers (WoW Forever) v0.3.0-alpha
+# ForeverTimers (WoW Forever) v0.4.0-alpha
 
-Lightweight timer bars for your buffs and your target's debuffs. Zero config,
-near-zero cost: one frame, one bar pool, and an OnUpdate that runs only while a
-timed bar is on screen.
+Lightweight timer bars for your buffs and your DoTs on every enemy you cast
+them on — DoTimer-style. Zero config, near-zero cost: one frame per block, one
+bar pool, and an OnUpdate that runs only while a timed bar is on screen.
 
 ## What it does
 
 - **Your buffs** as bars, soonest expiry first, with icon, name and a countdown
-  (`9.0` under a minute, `1:23` above).
-- **Your target's debuffs** in the same list, red by default, colored by
-  dispel type when the game provides one (Curse purple, Poison green, Disease
-  brown, Magic blue).
-- **Your own casts show up instantly, even in combat.** The client locks aura
-  reads during fights, so ForeverTimers learns each spell's duration out of
-  combat and times your casts from `UNIT_SPELLCAST_SUCCEEDED` instead — the
-  same trick the built-in Cooldown Manager uses. A recast resets the timer.
+  (`9.0` under a minute, `1:23` above), colored by dispel type when the game
+  provides one.
+- **Your DoTs on every enemy at once**, DoTimer-style: each enemy you cast a
+  DoT on gets a name line and its own bar group in the debuff block, tracked
+  simultaneously (GUID keys, nameplate fallback inside instances). Bars carry
+  tick marks at each damage tick.
+- **DoTs are timed from your casts, not from aura reads.** The client hides
+  enemy debuffs from addons during combat; ForeverTimers instead starts an
+  exact timer at `UNIT_SPELLCAST_SUCCEEDED` using a per-class duration table
+  (`ClassSpells.lua`), the same design as DoTimer Forever. A recast resets the
+  timer; channels (Drain Life, Mind Flay, …) are timed from the channel
+  window itself, pushback included; Rupture follows your combo points.
+- **All classes' cast-target DoTs.** Warlock and Priest durations are the
+  measured Forever values from DoTimerForever's editions; the other classes
+  carry Classic values that a real aura read overrides the first time one is
+  possible. Traps and weapon procs (Deadly Poison, Ignite) have no cast to
+  time and are not tracked.
+- **Out-of-combat verification:** when debuff reads work (out of combat), each
+  tracked enemy's real auras are checked — DoTs a reset mob lost are dropped,
+  missed casts are added, and talent-modified durations are learned.
+- **Your own buffs cast in combat** show instantly, timed from durations
+  learned out of combat — the same trick the built-in Cooldown Manager uses.
 - **Permanent buffs** (Mark of the Wild, auras) show as full bars at the end of
   the list with no countdown.
-- **No spell tables to maintain.** Every aura is tracked; right-click a bar to
-  hide that spell forever (`/ft showall` brings them all back).
-- Bars are keyed by aura instanceID, so a refreshed or re-applied spell is
-  never a stale timer.
+- Right-click a bar to hide that spell forever (`/ft showall` brings them all
+  back).
 
 ## Install
 

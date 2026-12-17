@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0-alpha
+
+- **The debuff block is now a DoTimer-style DoT tracker.** Instead of reading
+  every debuff on your current target (which the in-combat aura lockdown
+  makes impossible), your DoTs are timed from your own casts plus a per-class
+  spell table (`ClassSpells.lua`), so the timers are exact from the moment
+  you cast — in combat, on every enemy at once.
+- **Multi-target tracking:** every enemy you DoT gets its own name line and
+  bar group in the debuff block, tracked simultaneously. Enemies are keyed by
+  GUID, falling back to nameplate keys inside instances where the engine
+  hides identity.
+- **All classes' cast-target DoTs:** Warlock and Priest tables are the
+  measured Forever values from DoTimerForever's editions; Druid, Hunter,
+  Shaman, Rogue, Warrior and Mage carry Classic 1.12 values (unverified on
+  Forever — a real aura read overrides the table the first time one is
+  possible). Rupture's duration follows your combo points; channels (Drain
+  Life, Mind Flay, …) are timed from the channel window itself, pushback
+  included. Traps and weapon procs are not tracked: they have no cast to
+  time.
+- **Out-of-combat verification:** whenever debuff reads work, each tracked
+  enemy's real `HARMFUL|PLAYER` auras are checked — DoTs a reset mob lost are
+  dropped (also on death), missed casts are added, and talent-modified
+  durations are learned, overriding the table.
+- The debuff block shows only your own debuffs now, with DoTimer-style tick
+  marks on the bars. Blacklisting is per base spell ID.
+
 ## 0.3.0-alpha
 
 - **Two independent blocks instead of one:** your buffs in one, your dots and
