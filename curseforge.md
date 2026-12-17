@@ -1,73 +1,43 @@
 # ForeverTimers
 
-Lightweight timer bars for WoW Forever (1.60.1): **your buffs, and your DoTs
-on every enemy you cast them on** — DoTimer-style. Zero config, near-zero
-cost: one OnUpdate per block, and it only runs while a timed bar is on screen.
+[![Buy me a mana potion](https://img.shields.io/badge/Support-Buy_me_a_mana_potion-2f7fd6?style=for-the-badge&logo=buymeacoffee&logoColor=white)](https://buymeacoffee.com/sildor) [![Leave feedback](https://img.shields.io/badge/Feedback-Comments-7fb93c?style=for-the-badge)](https://www.curseforge.com/wow/addons/forevertimers/comments) ![Built for WoW Forever](https://img.shields.io/badge/Built_for-WoW_Forever-c8a24a?style=for-the-badge)
 
-## Your DoTs on every enemy at once
+**You spent the whole fight watching that Rip timer in your head. Now you're watching three of them.**
 
-Every enemy you cast a DoT on gets its own name line and bar group in the
-debuff block, tracked simultaneously — swap targets freely, every timer keeps
-running. Bars carry tick marks at each damage tick.
+ForeverTimers shows your buffs and **your DoTs on every enemy you cast them on** as clean timer bars, sorted by what runs out first. Built for **WoW Forever**, with zero setup and almost zero cost.
 
-The client hides enemy debuffs from addons during combat, so instead of
-reading auras, ForeverTimers starts an **exact timer the moment your cast
-lands**, using a per-class spell table. That means:
+_See the timers. Click nothing. Get back to pulling._
 
-- timers are correct from the first cast, even mid-combat;
-- a recast resets the timer instead of hiding behind a stale one;
-- channels (Drain Life, Mind Flay, Starshards, …) are timed from the channel
-  window itself — pushback included;
-- Rupture follows your combo points.
+## What you get
 
-**All classes are covered, with rank IDs checked against the Forever
-databases.** Forever mixes Classic, TBC and custom spell IDs per spell, so a
-Classic-only list would silently miss most higher ranks. Moonfire rank 1 is
-9 s, Rend scales 9→12→15→18→21 s by rank, Pyroblast / Fireball /
-Frostfire Bolt burns, Black Arrow, Holy Fire, Lacerate, Pounce and damaging
-Entangling Roots are all tracked. When a real aura read is possible (out of
-combat), its duration overrides the table — talent-modified values win.
+*   **Your DoTs on every enemy at once.** DoTimer-style: every mob you cast a DoT on gets its own name line and bar group, tracked simultaneously. Dot the three adds, swap to the boss — every timer keeps running. Each bar carries tick marks where the damage lands.
+*   **Timers that are right the moment the cast lands.** The Forever client hides enemy debuffs from addons mid-fight, so ForeverTimers doesn't read auras — it starts an exact timer the instant your spell connects, from a per-class spell table. First cast, mid-combat, no guessing. A recast resets the timer; a mob that dies or resets drops its DoTs; channels (Drain Life, Mind Flay, Starshards) are timed from the channel window itself, pushback included; Rupture follows your combo points.
+*   **Every class is in the table.** Rank spell IDs and durations were checked against the Forever databases — Forever mixes Classic, TBC and custom IDs per spell, so a Classic-only list would silently miss most higher ranks. Rend scaling 9→12→15→18→21 s, Moonfire rank 1's odd 9 s, Lacerate, Black Arrow, Holy Fire, Frostfire Bolt burns — all captured. When a real aura read *is* possible (out of combat), the addon learns from it and the real value wins over the table.
+*   **Your buffs, on bars.** Every aura on you becomes a bar with icon, name and countdown — `9.0` under a minute, `1:23` above. Own casts appear instantly even in combat. Permanent buffs like Mark of the Wild sit at the end as full bars, quietly.
+*   **Sorted by what matters.** The aura that expires next is always the top bar. Nothing to configure, no spell lists to maintain.
+*   **Reclaim your screen, one right-click.** See an aura you don't care about? Right-click its bar and it's gone forever. `/ft showall` brings everything back.
+*   **Fit it anywhere.** Drag to move, and set scale, width, height and bar count with `/ft`. Everything persists between sessions.
 
-Not tracked: traps, ground AoEs (Rain of Fire, Consecration, Flamestrike,
-Blizzard) and weapon procs (Deadly Poison, Ignite) — those never land on the
-cast target, so there is nothing to time.
+## Getting started
 
-## Your buffs
+1.  Install. It works immediately — bars appear the moment you cast something.
+2.  `/ft lock` unlocks the frame so you can drag it where you want it.
+3.  That's the whole setup. `/ft` lists every command if you ever want to tune.
 
-Your own buffs as bars, soonest expiry first, with icon, name and countdown
-(`9.0` under a minute, `1:23` above). Own casts show up **instantly, even in
-combat** — durations are learned from real reads and timed from the cast
-event, the same trick the built-in Cooldown Manager uses. Permanent auras
-(Mark of the Wild, auras) show as full bars with no countdown.
+## What it doesn't track
 
-## Commands
+Traps, ground AoEs (Rain of Fire, Consecration, Flamestrike, Blizzard) and weapon procs (Deadly Poison, Ignite) never land on the cast target, so there is nothing to time — by design, not omission.
 
-| Command | Effect |
-| --- | --- |
-| `/ft` | list commands |
-| `/ft on` / `/ft off` | master switch |
-| `/ft buffs` | toggle your buffs |
-| `/ft debuffs` | toggle the DoT tracker |
-| `/ft lock` | locked = bars ignore the mouse; unlocked = drag the yellow pad |
-| `/ft hide <name>` | hide every visible spell matching that name |
-| `/ft scale 0.5-3` | UI scale of the blocks |
-| `/ft width 200` / `/ft height 15` | bar row size |
-| `/ft maxbars 10` | most urgent auras first, the rest are cut |
-| `/ft showall` | clear the hide-list |
-| `/ft reset` | positions back to center |
+## About the cost
 
-Right-click a bar to hide that spell forever (`/ft showall` brings it back).
+The one OnUpdate in the addon **only runs while a timed bar is on screen**. A permanent-buff-only list, an empty list, `/ft off` — zero per-frame cost. Aura updates are debounced and collapsed, so a debuff refreshed every GCD still costs almost nothing. If your frames-per-second is sacred, this addon agrees.
 
-## Install
+## Feedback
 
-Copy the `ForeverTimers` folder into `Interface\AddOns\`. Works on WoW Forever
-(1.60.1) and Camelot; it does not load on Classic Era or Modern.
+Found a bug or have an idea? Leave a comment with your addon version, your class and the spell that misbehaved — rank IDs come from the Forever databases, and a database can always lag a patch.
 
-## Notes on the Forever client
+## Out of mana?
 
-- While the in-combat aura lockdown (`C_Secrets`) is active, reading a secret
-  aura throws — including your own buffs. Scans stop cleanly during combat
-  and the last known set keeps ticking; own casts are timed from the cast
-  event instead.
-- If your position, scale and hide-list reset after a full game restart, that
-  is the SavedVariables client bug, not the addon.
+Enjoying ForeverTimers? Even druids need to refill sometimes.
+
+[](https://buymeacoffee.com/sildor)
