@@ -1,4 +1,4 @@
--- ForeverTimers v0.4.0-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.4.1-alpha (WoW Forever 1.60.1)
 -- Two independent blocks of timer bars: your buffs, and your DoTs on the
 -- enemies you cast them on. The buff block reads the player's auras; the
 -- debuff block is a DoTimer-style tracker: every DoT is timed from your own
@@ -10,7 +10,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.4.0-alpha"
+local VERSION = "0.4.1-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render and tickBlock are assigned below; every

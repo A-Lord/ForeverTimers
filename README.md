@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.4.0-alpha
+# ForeverTimers (WoW Forever) v0.4.1-alpha
 
 Lightweight timer bars for your buffs and your DoTs on every enemy you cast
 them on — DoTimer-style. Zero config, near-zero cost: one frame per block, one
