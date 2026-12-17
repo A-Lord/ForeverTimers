@@ -19,11 +19,12 @@ bar pool, and an OnUpdate that runs only while a timed bar is on screen.
   (`ClassSpells.lua`), the same design as DoTimer Forever. A recast resets the
   timer; channels (Drain Life, Mind Flay, …) are timed from the channel
   window itself, pushback included; Rupture follows your combo points.
-- **All classes' cast-target DoTs.** Warlock and Priest durations are the
-  measured Forever values from DoTimerForever's editions; the other classes
-  carry Classic values that a real aura read overrides the first time one is
-  possible. Traps and weapon procs (Deadly Poison, Ignite) have no cast to
-  time and are not tracked.
+- **All classes' cast-target DoTs, with verified rank IDs.** Rank spell IDs,
+  per-rank durations and tick counts were checked against the Forever
+  databases (wow4ever.quest, cross-checked with Wowhead Forever) — Forever
+  mixes Classic, TBC and custom IDs per spell, so a Classic-only list would
+  silently miss most higher ranks. Traps, ground AoEs and weapon procs
+  (Deadly Poison, Ignite) have no cast to time and are not tracked.
 - **Out-of-combat verification:** when debuff reads work (out of combat), each
   tracked enemy's real auras are checked — DoTs a reset mob lost are dropped,
   missed casts are added, and talent-modified durations are learned.

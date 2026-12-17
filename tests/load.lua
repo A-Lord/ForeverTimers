@@ -179,8 +179,8 @@ assert(shownBars(blocks.player) == 2, "two buff bars shown")
 assert(blocks.player.bars["player:12"] == blocks.player.pool[1],
   "buff bars keyed by group and instance")
 
--- A DoT: cast Moonfire (8921, 12 s / 4 ticks) on the target. SENT resolves the
--- destination, SUCCEEDED starts the timer from the class table.
+-- A DoT: cast Moonfire rank 1 (8921, 9 s on Forever) on the target. SENT
+-- resolves the destination, SUCCEEDED starts the timer from the class table.
 ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c1", 8921)
 ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c1", 8921)
 local target = ns.test.targets["guid-target"]
@@ -189,14 +189,14 @@ assert(target.dots[8921].ticks == 4, "tick count from the class table")
 assert(debuffsFrame.visible and shownBars(blocks.target) == 1, "one DoT bar")
 assert(blocks.target.hdrPool[1].text == "Mob", "enemy name line")
 assert(blocks.target.pool[1].aura.baseID == 8921, "bar carries the dot")
-assert(blocks.target.pool[1].time.text == "12.0",
-  "timed from the class table, got " .. tostring(blocks.target.pool[1].time.text))
+assert(blocks.target.pool[1].time.text == "9.0",
+  "rank 1 duration from the table, got " .. tostring(blocks.target.pool[1].time.text))
 
 -- The fill runs down, then the expired dot drops and the block hides.
-now = 408.5
+now = 405.5
 debuffsFrame.scripts.OnUpdate()
 assert(blocks.target.pool[1].time.text == "3.5", "tick updates remaining")
-now = 412.5
+now = 409.5
 debuffsFrame.scripts.OnUpdate()
 assert(not debuffsFrame.visible and next(ns.test.targets) == nil,
   "expired dot dropped with its enemy")
@@ -206,8 +206,8 @@ assert(not debuffsFrame.visible and next(ns.test.targets) == nil,
 C_Secrets = { ShouldAurasBeSecret = function() return true end }
 ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c2", 8921)
 ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c2", 8921)
-assert(ns.test.targets["guid-target"].dots[8921].expirationTime == now + 12,
-  "cast-timed dot under the lockdown")
+assert(ns.test.targets["guid-target"].dots[8921].expirationTime == now + 9,
+  "cast-timed dot under the lockdown (rank 1 = 9 s)")
 
 -- Any rank lands on the same base timer: Moonfire r10 refreshes it.
 ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c3", 9833)

@@ -11,14 +11,17 @@
   bar group in the debuff block, tracked simultaneously. Enemies are keyed by
   GUID, falling back to nameplate keys inside instances where the engine
   hides identity.
-- **All classes' cast-target DoTs:** Warlock and Priest tables are the
-  measured Forever values from DoTimerForever's editions; Druid, Hunter,
-  Shaman, Rogue, Warrior and Mage carry Classic 1.12 values (unverified on
-  Forever — a real aura read overrides the table the first time one is
-  possible). Rupture's duration follows your combo points; channels (Drain
-  Life, Mind Flay, …) are timed from the channel window itself, pushback
-  included. Traps and weapon procs are not tracked: they have no cast to
-  time.
+- **All classes' cast-target DoTs, with verified rank IDs.** Every table was
+  checked against the Forever databases (wow4ever.quest spellbook data
+  cross-checked with Wowhead Forever): rank spell IDs, per-rank durations and
+  tick counts. Forever mixes Classic, TBC and custom IDs per spell — Lacerate
+  (1328617…), Frostfire Bolt, Black Arrow and the higher Serpent Sting ranks
+  would never have matched Classic lists. Also covered: Moonfire rank 1 is
+  9 s, Rend scales 9→12→15→18→21 s by rank, Rupture follows combo points,
+  channels (Drain Life, Mind Flay, Starshards, …) are timed from the channel
+  window with pushback. Traps, ground AoEs (Rain of Fire, Consecration,
+  Flamestrike, Blizzard) and weapon procs (Deadly / Occult Poison, Ignite)
+  have no cast to attribute the DoT to and are not tracked.
 - **Out-of-combat verification:** whenever debuff reads work, each tracked
   enemy's real `HARMFUL|PLAYER` auras are checked — DoTs a reset mob lost are
   dropped (also on death), missed casts are added, and talent-modified

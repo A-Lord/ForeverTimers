@@ -77,16 +77,22 @@ local function ActivateClass()
   for baseID in pairs(def.channels or {}) do CHANNELS[baseID] = true end
 end
 
--- Duration of a cast: the rank's specific duration first, then what a real
--- aura read taught us (talent-modified values), then the base duration.
--- Combo-point finishers (Rupture) use the points read at cast send time.
+-- Duration of a cast: what a real aura read taught us for this exact rank
+-- (talent-modified values) first, then the rank's specific duration, then the
+-- base duration. Combo-point finishers (Rupture) use the points read at cast
+-- send time. The learned fallback for the base ID is only trusted when the
+-- spell has no rank list, so rank 1's duration never leaks into rank 10.
 local function CastDuration(baseID, spellID, comboPoints)
   local info = SPELLS[baseID]
   if info.cp then return info.cp[comboPoints] or info.cp[#info.cp] end
+  local l = DB and DB.learned and DB.learned[spellID]
+  if l and l.duration and l.duration > 0 then return l.duration end
   local specific = info.rankDurations and info.rankDurations[spellID]
   if specific then return specific end
-  local l = DB and DB.learned and (DB.learned[spellID] or DB.learned[baseID])
-  if l and l.duration and l.duration > 0 then return l.duration end
+  if not info.ranks then
+    l = DB and DB.learned and DB.learned[baseID]
+    if l and l.duration and l.duration > 0 then return l.duration end
+  end
   return info.duration
 end
 
