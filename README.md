@@ -1,39 +1,46 @@
-# ForeverTimers (WoW Forever) v0.4.1-alpha
+# ForeverTimers (WoW Forever) v0.4.2-alpha
 
-Lightweight timer bars for your buffs and your DoTs on every enemy you cast
-them on — DoTimer-style. Zero config, near-zero cost: one frame per block, one
-bar pool, and an OnUpdate that runs only while a timed bar is on screen.
+Track buffs and multi-target effects with pooled bars. Type `/ft config` to
+open settings. Use **Move anchors** to preview and drag both blocks. Closing
+the panel exits preview and restores the previous lock after moving.
 
-## What it does
+## Reading the bars
 
-- **Your buffs** as bars, soonest expiry first, with icon, name and a countdown
-  (`9.0` under a minute, `1:23` above), colored by dispel type when the game
-  provides one.
-- **Your DoTs on every enemy at once**, DoTimer-style: each enemy you cast a
-  DoT on gets a name line and its own bar group in the debuff block, tracked
-  simultaneously (GUID keys, nameplate fallback inside instances). Bars carry
-  tick marks at each damage tick.
-- **DoTs are timed from your casts, not from aura reads.** The client hides
-  enemy debuffs from addons during combat; ForeverTimers instead starts an
-  exact timer at `UNIT_SPELLCAST_SUCCEEDED` using a per-class duration table
-  (`ClassSpells.lua`), the same design as DoTimer Forever. A recast resets the
-  timer; channels (Drain Life, Mind Flay, …) are timed from the channel
-  window itself, pushback included; Rupture follows your combo points.
-- **All classes' cast-target DoTs, with verified rank IDs.** Rank spell IDs,
-  per-rank durations and tick counts were checked against the Forever
-  databases (wow4ever.quest, cross-checked with Wowhead Forever) — Forever
-  mixes Classic, TBC and custom IDs per spell, so a Classic-only list would
-  silently miss most higher ranks. Traps, ground AoEs and weapon procs
-  (Deadly Poison, Ignite) have no cast to time and are not tracked.
-- **Out-of-combat verification:** when debuff reads work (out of combat), each
-  tracked enemy's real auras are checked — DoTs a reset mob lost are dropped,
-  missed casts are added, and talent-modified durations are learned.
-- **Your own buffs cast in combat** show instantly, timed from durations
-  learned out of combat — the same trick the built-in Cooldown Manager uses.
-- **Permanent buffs** (Mark of the Wild, auras) show as full bars at the end of
-  the list with no countdown.
-- Right-click a bar to hide that spell forever (`/ft showall` brings them all
-  back).
+- The gold header marks your target. Duplicate names get numbers in tracking
+  order. The shortest timers get slots first across all enemies. Pinning
+  moves the selected target group to the top after that selection.
+- Amber means the warning window has started. Red pulses during the estimated
+  last tick (last second without tick data). A zero warning disables both.
+  The default warning is 3 seconds plus readable cast time. This is a visual
+  cue, not a guarantee of safe refresh timing. Channels follow their own window.
+- Turn on source symbols for **+** verified, **\*** learned duration and **~**
+  estimated. Cast success does not prove a hit. A readable aura corrects
+  both the active timer and its stack count. A name-only cast with multiple
+  matching destinations waits for a readable aura.
+- Tick marks assume the base tick interval, adjusted for duration. Fractional
+  counts are omitted. No tick schedule is inferred for spells without tick data.
+- **Missing** requires a successful read on your current hostile target.
+  Unreadable effects stay unknown. Optional missing rows follow timed bars.
+
+## Settings
+
+- **Tracking** controls warnings, sounds, compact secondary targets, and
+  additional aura reads. Other player debuffs includes your timed effects
+  like poisons, Ignite, Deep Wounds and Judgements when visible. It defaults
+  on for Paladins. Friendly target buffs includes your timed helpful effects
+  such as HoTs. These options require readable player-filtered auras.
+- **Appearance** cycles Forever, Classic, Minimal and Class themes. Buff
+  dimensions inherit target dimensions until adjusted independently.
+- **Spells** lets you select a spell or enter its ID, hide it, check for
+  absence on enemies, or override color, warning seconds and gold stack count.
+  Use six hexadecimal digits for color. Blank fields restore defaults.
+- **Profiles** offers a class preset (Balance or Feral for Druids). It
+  replaces missing checks and enables additional debuffs. Review the list
+  for spells you know. Export/import shares display and spell preferences,
+  excluding anchors, preview and learned durations. Reset restores defaults
+  and positions while keeping learned durations.
+- Settings migrate once per character from the old account settings.
+  Each character learns durations afresh. Preview ends at combat or reload.
 
 ## Install
 
@@ -45,11 +52,16 @@ Copy the `ForeverTimers` folder into `Interface\AddOns\`. Works on WoW Forever
 | Command | Effect |
 | --- | --- |
 | `/ft` | list commands |
+| `/ft config` | open or close settings |
 | `/ft on` / `/ft off` | master switch |
+| `/ft status` | every current setting in one line |
 | `/ft buffs` | toggle your buffs |
 | `/ft debuffs` | toggle target debuffs |
-| `/ft lock` | locked = bars ignore the mouse; unlocked = drag the yellow pad to move |
+| `/ft demo` | fake bars in both blocks, for positioning — `/ft demo` again goes back to real data |
+| `/ft lock` / `/ft unlock` | locked = bars ignore the mouse; unlocked = drag the yellow pad to move |
 | `/ft hide <name>` | hide every visible spell matching that name (right-click a bar on clients that support it) |
+| `/ft unhide <name>` | bring one hidden spell back |
+| `/ft list` | show the hidden-spell list |
 | `/ft scale 0.5-3` | UI scale of the block |
 | `/ft width 200` | bar row width |
 | `/ft height 15` | bar row height |
@@ -57,10 +69,17 @@ Copy the `ForeverTimers` folder into `Interface\AddOns\`. Works on WoW Forever
 | `/ft showall` | clear the right-click blacklist |
 | `/ft reset` | position back to center |
 
+## First run
+
+With nothing tracked both blocks hide, so a fresh install looks empty until
+you have a buff or DoT. On first login the addon prints a short welcome; `/ft
+demo` shows fake bars in both blocks at any time so you can drag, scale and
+size them before a pull.
+
 ## Design notes
 
-- The single OnUpdate is attached only while at least one timed bar is
-  visible; an all-permanent or empty list has no per-frame cost at all.
+- Visible timed blocks animate per frame. A separate throttled task expires
+  hidden effects and pending casts, then sleeps when no work remains.
 - `UNIT_AURA` bursts are collapsed by a 0.05s `GetTime` cooldown with a
   deferred catch-up in the tick; the update path never depends on `C_Timer`,
   which some clients do not run in combat.

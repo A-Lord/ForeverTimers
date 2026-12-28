@@ -24,6 +24,13 @@ local function fakeFrame(parent)
   function fr:Show() self.visible = true end
   function fr:Hide() self.visible = false end
   function fr:IsShown() return self.visible end
+  function fr:SetText(v) self.text=v end
+  function fr:GetText() return self.text or "" end
+  function fr:SetAutoFocus() end
+  function fr:SetFocus() end
+  function fr:HighlightText() end
+  function fr:SetAlpha(a) self.alpha=a end
+  function fr:SetWordWrap() end
   function fr:SetWidth(w) self.width = w end
   function fr:SetHeight(h) self.height = h end
   function fr:SetSize(w, h) self.width, self.height = w, h end
@@ -124,7 +131,9 @@ local said, realPrint = {}, print
 print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
 
 assert(loadfile("ClassSpells.lua"))()
-assert(loadfile("ForeverTimers.lua"))("ForeverTimers", {})
+local addon = {}
+assert(loadfile("Options.lua"))("ForeverTimers",addon)
+assert(loadfile("ForeverTimers.lua"))("ForeverTimers",addon)
 local ns = _G.ForeverTimers
 eventFrame, buffsFrame, buffsDrag, debuffsFrame, debuffsDrag =
   frames[1], frames[3], frames[4], frames[5], frames[6]
@@ -161,6 +170,8 @@ C_UnitAuras = {
 -- Login: DB defaults appear, the class tables flatten, buffs scan.
 ns.test.fire("ADDON_LOADED", "ForeverTimers")
 assert(ns.DB() and ns.DB().maxBars == 10, "defaults applied")
+assert(said[1] and said[1]:find("Welcome", 1, true),
+  "first-run hint printed on a fresh DB")
 assert(ns.test.RANK2BASE[8921] == 8921 and ns.test.RANK2BASE[9833] == 8921,
   "Moonfire ranks resolve to one base")
 assert(ns.test.SPELLS[8921].duration == 12, "class table active for DRUID")
@@ -185,7 +196,7 @@ ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c1", 8921)
 ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c1", 8921)
 local target = ns.test.targets["guid-target"]
 assert(target and target.dots[8921], "cast created a dot on the target's GUID")
-assert(target.dots[8921].ticks == 4, "tick count from the class table")
+assert(target.dots[8921].ticks == 3, "tick count from the class table")
 assert(debuffsFrame.visible and shownBars(blocks.target) == 1, "one DoT bar")
 assert(blocks.target.hdrPool[1].text == "Mob", "enemy name line")
 assert(blocks.target.pool[1].aura.baseID == 8921, "bar carries the dot")
@@ -225,6 +236,8 @@ assert(shownBars(blocks.target) == 2 and blocks.target.hdrPool[2].text == "Mob2"
 -- maxBars cuts the whole debuff block, most urgent first.
 SlashCmdList.FOREVERTIMERS("maxbars 1")
 assert(shownBars(blocks.target) == 1, "maxbars cuts the debuff block")
+assert(blocks.target.pool[1].targetKey=="guid-mouseover","shorter DoT wins across targets")
+assert(blocks.target.hdrPool[2].text:find("more targets"),"overflow summary replaces empty header")
 SlashCmdList.FOREVERTIMERS("maxbars 10")
 
 -- Out of combat, real reads verify the dots and teach durations: a talented
@@ -233,6 +246,7 @@ C_Secrets = nil
 auras.target[1] = { name = "Moonfire", spellId = 8921, icon = "i3", duration = 15,
   expirationTime = now + 15, auraInstanceID = 13, isHarmful = true, byPlayer = true }
 ns.test.fire("PLAYER_TARGET_CHANGED")
+assert(blocks.target.pool[1].time.text=="15.0","active timer corrected before recast")
 assert(ns.DB().learned[8921] and ns.DB().learned[8921].duration == 15,
   "verification read learned the real duration")
 ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c5", 8921)
@@ -357,6 +371,64 @@ assert(ns.DB().pos == nil, "reset clears both positions")
 SlashCmdList.FOREVERTIMERS("badcmd")
 assert(said[#said]:find("on|off", 1, true), "unknown command prints usage")
 
+-- Demo preview: both blocks show the fake bars even with nothing real tracked.
+SlashCmdList.FOREVERTIMERS("demo")
+assert(buffsFrame.visible and debuffsFrame.visible, "demo shows both blocks")
+assert(shownBars(blocks.player) == 3, "three demo buff bars")
+assert(shownBars(blocks.target) == 3, "three demo dot bars")
+assert(blocks.target.hdrPool[1].text == "Rageclaw" and blocks.target.hdrPool[2].text == "Training Dummy",
+  "demo enemy name lines")
+assert(blocks.target.pool[1].aura.baseID == 9006, "demo dots sorted soonest first")
+-- Scans and verification are gated in demo: a real aura event cannot touch it.
+ns.test.fire("UNIT_AURA", "player")
+assert(shownBars(blocks.player) == 3 and blocks.player.bars["player:15"] == nil,
+  "demo survives a real aura event")
+-- Right-clicking a demo bar, and /ft hide during demo, must not blacklist
+-- the fake spell IDs.
+blocks.player.pool[1].scripts.OnMouseUp(blocks.player.pool[1], "RightButton")
+assert(next(ns.DB().black) == nil, "demo bars are not blacklisted")
+SlashCmdList.FOREVERTIMERS("hide Moonfire")
+assert(next(ns.DB().black) == nil, "/ft hide is gated during demo")
+-- An expired demo bar refreshes instead of emptying the preview.
+now = now + 10
+buffsFrame.scripts.OnUpdate()
+assert(shownBars(blocks.player) == 3, "expired demo bar comes back")
+-- Verification on leaving preview can only retain a still-present effect.
+auras.target[1]={spellId=589,name="Shadow Word: Pain",duration=18,
+  expirationTime=now+5,isHarmful=true,byPlayer=true}
+-- Back to real data: demo keys leave the bars map.
+SlashCmdList.FOREVERTIMERS("demo")
+assert(blocks.player.bars["demo:1"] == nil and shownBars(blocks.player) == 3,
+  "demo off: real buffs again")
+
+-- Blacklist management: /ft list, /ft unhide for a single spell.
+SlashCmdList.FOREVERTIMERS("hide Pain")
+assert(ns.DB().black[589] == "Shadow Word: Pain", "hide works after demo")
+SlashCmdList.FOREVERTIMERS("list")
+assert(said[#said]:find("Shadow Word: Pain (589)", 1, true),
+  "/ft list shows hidden spells with their IDs")
+SlashCmdList.FOREVERTIMERS("unhide nope")
+assert(ns.DB().black[589], "an unmatched /ft unhide keeps the entry")
+SlashCmdList.FOREVERTIMERS("unhide pain")
+assert(ns.DB().black[589] == nil, "/ft unhide removes one entry, case-insensitive")
+SlashCmdList.FOREVERTIMERS("list")
+assert(said[#said]:find("empty", 1, true), "/ft list reports an empty blacklist")
+
+-- /ft unlock and /ft status.
+SlashCmdList.FOREVERTIMERS("unlock")
+assert(ns.DB().lock == false, "/ft unlock unlocks")
+SlashCmdList.FOREVERTIMERS("status")
+assert(said[#said]:find("unlocked", 1, true) and said[#said]:find("scale", 1, true),
+  "/ft status prints the current settings")
+SlashCmdList.FOREVERTIMERS("lock")
+assert(ns.DB().lock == true, "/ft lock re-locks")
+-- The welcome hint never repeats, not even across class-switch reloads.
+local hints = 0
+for _, s in ipairs(said) do
+  if s:find("Welcome", 1, true) then hints = hints + 1 end
+end
+assert(hints == 1, "first-run hint shown exactly once")
+
 -- The buff block still ticks its own bars out: the synthetic cast bar and
 -- Omen run out; Fortitude and the permanent Mark keep the block up.
 now = 1364
@@ -367,5 +439,104 @@ assert(shownBars(blocks.player) == 2, "permanent Mark and Fortitude survive")
 assert(blocks.player.bars["cast:2"] == nil and blocks.player.bars["player:12"] == nil,
   "expired synth and Omen left the bars map")
 
+local db,fire=ns.DB(),ns.test.fire
+auras.target={}
+fire("UNIT_SPELLCAST_SENT","player","Mob","ordinary",123456)
+assert(not ns.test.pending.ordinary)
+fire("UNIT_SPELLCAST_SENT","player","Mob","failed",589)
+assert(ns.test.pending.failed)
+fire("UNIT_SPELLCAST_INTERRUPTED","player","failed",589)
+assert(not ns.test.pending.failed)
+unitNames.mouseover="Mob"
+fire("UNIT_SPELLCAST_SENT","player","Mob","ambiguous",589)
+fire("UNIT_SPELLCAST_SUCCEEDED","player","ambiguous",589)
+assert(not next(ns.test.targets),"no fabricated identity on ambiguous name-only cast")
+unitNames.mouseover="Mob2"
+fire("UNIT_SPELLCAST_SENT","player","Mob","original",589)
+unitGUIDs.target="other"
+fire("UNIT_SPELLCAST_SUCCEEDED","player","original",589)
+assert(ns.test.targets["guid-target"] and not ns.test.targets.other,"send-time identity survives retarget")
+unitGUIDs.target="guid-target"
+db.debuffs=false
+ns.test.render()
+now=now+40
+eventFrame.scripts.OnUpdate()
+assert(not next(ns.test.targets),"hidden timers expire")
+db.debuffs=true
+db.watch[589]=true
+ns.test.VerifyAll()
+assert(blocks.target.pool[1].aura.missing,"verified absence")
+C_Secrets={ShouldAurasBeSecret=function() return true end}
+fire("PLAYER_REGEN_DISABLED")
+assert(not debuffsFrame.visible,"unknown is not missing")
+C_Secrets=nil
+db.extras=true
+auras.target[1]={spellId=123456,name="Proc",duration=12,applications=4,
+  expirationTime=now+12,isHarmful=true,byPlayer=true}
+ns.test.VerifyAll()
+assert(blocks.target.pool[1].stack.text=="4","read-only proc stacks")
+db.colors[589]="aabbcc"
+local exported=ns.profile.export()
+db.colors={}
+assert(ns.profile.import(exported) and db.colors[589]=="aabbcc","profile round trip")
+assert(not ns.profile.import(exported..";width=999") and db.colors[589]=="aabbcc","atomic validation")
+SlashCmdList.FOREVERTIMERS("config")
+local function click(title)
+  for _,fr in ipairs(frames) do
+    if fr.text==title and fr.scripts.OnClick then fr.scripts.OnClick(fr) return end
+  end
+  error("missing button "..title)
+end
+click("Appearance")
+click("Theme    /    Forever")
+assert(db.theme=="Classic")
+click("Live preview")
+assert(db.demo)
+fire("PLAYER_REGEN_DISABLED")
+assert(not db.demo)
+SlashCmdList.FOREVERTIMERS("config")
+click("Profiles")
+click("Class preset")
+assert(db.watch[589])
+click("Export")
+click("Import")
+click("Close")
+db.demo=true
+UnitClass=function() return "Hunter","HUNTER" end
+fire("ADDON_LOADED","ForeverTimers")
+assert(not db.demo)
+fire("UNIT_SPELLCAST_SUCCEEDED","player","s1",1978)
+fire("UNIT_SPELLCAST_SUCCEEDED","player","s2",3034)
+local dots=ns.test.targets["guid-target"].dots
+assert(not dots[1978] and dots[3034],"sting replacement")
+db.compact=true
+db.sources=true
+db.sound=true
+local alerts=0
+PlaySound=function() alerts=alerts+1 end
+fire("UNIT_SPELLCAST_SENT","player","Mob2","compact",1978)
+fire("UNIT_SPELLCAST_SUCCEEDED","player","compact",1978)
+local secondary=blocks.target.bars["dot:guid-mouseover:1978"]
+assert(secondary.compact and secondary.label.text:find("~"),"compact estimates")
+now=now+6
+debuffsFrame.scripts.OnUpdate()
+debuffsFrame.scripts.OnUpdate()
+assert(alerts==1 and blocks.target.pool[1].stage==2,"final tick and single sound")
+db.hots=true
+hostile.target=false
+auras.target[1]={spellId=123,name="Renew",duration=12,expirationTime=now+12,byPlayer=true}
+fire("PLAYER_TARGET_CHANGED")
+assert(ns.test.targets["guid-target"].dots[123],"readable friendly timer")
+for _,class in ipairs({"PALADIN","PRIEST","SHAMAN","HUNTER","DRUID","WARRIOR","MAGE","ROGUE","WARLOCK"}) do
+  local def=assert(ForeverTimers_GetClassSpells(class))
+  local ids={}
+  for base,info in pairs(def.spells) do
+    assert(info.duration>0)
+    for _,rank in ipairs(info.ranks or {base}) do
+      assert(not ids[rank],"duplicate rank in "..class)
+      ids[rank]=true
+    end
+  end
+end
 print = realPrint
 print("class tables, multi-target DoTs, lockdown casts, verification, channels, blacklist, slash OK")

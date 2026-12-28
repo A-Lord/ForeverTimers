@@ -1,4 +1,4 @@
--- ForeverTimers v0.4.1-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.4.2-alpha (WoW Forever 1.60.1)
 -- Two independent blocks of timer bars: your buffs, and your DoTs on the
 -- enemies you cast them on. The buff block reads the player's auras; the
 -- debuff block is a DoTimer-style tracker: every DoT is timed from your own
@@ -10,7 +10,7 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.4.1-alpha"
+local VERSION = "0.4.2-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render and tickBlock are assigned below; every
@@ -20,6 +20,9 @@ local render, tickBlock
 -- ---------------------------------------------------------------- defaults ---
 
 local DEFAULTS = {
+  pin = true, compact = false, sources = false, sound = false,
+  castLead = true, alerts = true, fade = true, extras = false, hots = false,
+  theme = "Forever", warning = 3, colors = {}, watch = {}, warnings = {}, caps = {},
   enabled = true,   -- master switch, /ft off
   buffs   = true,   -- your own HELPFUL auras
   debuffs = true,   -- your DoTs on every enemy
@@ -28,6 +31,7 @@ local DEFAULTS = {
   maxBars = 10,     -- most urgent auras first, the rest are cut
   width   = 200,
   height  = 15,
+  demo    = false,  -- /ft demo: fake bars in both blocks, for positioning
   black   = {},     -- [baseSpellID] = name. Right-click a bar to add.
   learned = {},     -- [spellID] = { name, icon, duration, harmful }, from real reads
   pos     = nil,    -- [group] = anchor, set on first drag
@@ -111,7 +115,7 @@ local function SpellIdentity(spellID, baseID)
     local l = DB and DB.learned and (DB.learned[spellID] or DB.learned[baseID])
     name = l and l.name
   end
-  return name, icon
+  return name, icon or (DB.learned[spellID] and DB.learned[spellID].icon)
 end
 
 -- ------------------------------------------------------------ buff tracking --
@@ -132,6 +136,8 @@ local cast = {}   -- [spellID] = pseudo aura from own casts, until the real one 
 -- UNIT_AURA retries. Nothing here can error into a broken frame.
 local function scan(group)
   if not DB then return end
+  -- Demo preview: the fake bars must not be scanned over or learned from.
+  if on("demo") then return end
   -- In-combat aura lockdown: while secrets are active, reading a secret aura
   -- throws — including your own buffs — so a scan cannot complete. Keep the
   -- last known set; bars keep ticking from the expiry times learned before
@@ -149,6 +155,11 @@ local function scan(group)
       break
     end
     if not aura then break end
+    if issecretvalue and (issecretvalue(aura.spellId) or issecretvalue(aura.applications)
+        or issecretvalue(aura.duration) or issecretvalue(aura.expirationTime)
+        or issecretvalue(aura.icon) or issecretvalue(aura.name)
+        or issecretvalue(aura.auraInstanceID) or issecretvalue(aura.instanceID)
+        or issecretvalue(aura.dispelName)) then return end
     -- The aura table names its id auraInstanceID on current clients and
     -- instanceID on older ones. Accept either; without one the aura has no
     -- stable key, so it is skipped rather than written to a nil index.
@@ -171,6 +182,7 @@ local function scan(group)
     if not (id and fresh[id]) then old[key] = nil end
   end
   for id, aura in pairs(fresh) do
+    cast[aura.spellId] = nil
     old[group .. ":" .. id] = aura
   end
   seen[group] = old
@@ -218,14 +230,15 @@ end
 
 -- ----------------------------------------------------------- DoT tracking ----
 -- DoTimer-style: your harmful casts start (or restart) a timer on the enemy
--- they landed on, known from the per-class tables, so the timer is exact even
+-- they landed on, known from the per-class tables, so timing continues even
 -- under the in-combat aura lockdown, where enemy debuffs cannot be read.
 -- Enemies are keyed by GUID when readable, by nameplate token when not.
 
 local targets = {}      -- [key] = { name = "?", dots = { [baseID] = dot } }
 local targetOrder = {}  -- keys in the order the enemies were first DoT'ed
-local sentName = {}     -- [castGUID] = destination name (UNIT_SPELLCAST_SENT)
-local sentCP = {}       -- [castGUID] = combo points at cast send time
+local pending = {}
+local wake, verifyPending
+local checkedKey, missing = nil, {}
 
 -- Forever hides enemy identity inside instances (secret GUIDs and names).
 -- Secret values must never be used as keys or compared, only shown.
@@ -266,12 +279,12 @@ end
 local function UnitKey(unit)
   if not unit or not UnitExists(unit) then return nil end
   local ok, guid = pcall(UnitGUID, unit)
-  if ok and type(guid) == "string" and guid ~= "" and not IsSecret(guid) then
+  if ok and type(guid) == "string" and not IsSecret(guid) and guid ~= "" then
     return guid
   end
   if unit:match("^nameplate%d+$") then return PlateKey(unit) end
-  if unit == "target" then
-    local plate = FindPlate("target")
+  if unit == "target" or unit == "mouseover" or unit == "focus" or unit == "targettarget" then
+    local plate = FindPlate(unit)
     return plate and PlateKey(plate)
   end
   return nil
@@ -282,39 +295,84 @@ local CAST_UNITS = { "target", "mouseover", "focus", "targettarget" }
 -- The unit a harmful cast landed on: the destination named by
 -- UNIT_SPELLCAST_SENT first (@mouseover / @focus macros send elsewhere),
 -- otherwise the target (or a friendly target's target).
-local function CastUnit(sent)
-  local function canAttack(u)
-    local ok, hostile = pcall(UnitCanAttack, "player", u)
-    return ok and not IsSecret(hostile) and hostile
-  end
-  local function nameOf(u)
-    local ok, n = pcall(UnitName, u)
-    return ok and type(n) == "string" and n ~= "" and not IsSecret(n) and n or nil
-  end
-  if sent and sent ~= "" then
-    for _, u in ipairs(CAST_UNITS) do
-      if nameOf(u) == sent and canAttack(u) then return u end
-    end
-  end
-  if canAttack("target") then return "target" end
-  if canAttack("targettarget") then return "targettarget" end
+local function hostile(unit)
+  local ok, value = pcall(UnitCanAttack, "player", unit)
+  if ok and not IsSecret(value) then return value end
 end
 
-local function addDot(key, baseID, spellID, duration, expiration, name, icon)
+local function unitName(unit)
+  local ok, name = pcall(UnitName, unit)
+  if ok and not IsSecret(name) and type(name) == "string" and name ~= "" then return name end
+end
+
+local function destination(sent)
+  local result
+  for _,unit in ipairs(CAST_UNITS) do
+    if (sent and unitName(unit) == sent or not sent and
+        (unit == "target" or unit == "targettarget")) and hostile(unit) then
+      local key = UnitKey(unit)
+      if key then
+        -- A name-only SENT event cannot distinguish identical macro targets.
+        -- Wait for an aura read instead of overwriting another mob's timer.
+        if result and result.key ~= key then return nil end
+        result = { key = key, name = unitName(unit), unit = unit, marker = nil }
+        if not sent then return result end
+      end
+    end
+  end
+  return result
+end
+
+local function consume(guid)
+  local record = pending[guid]
+  if guid then pending[guid] = nil end
+  return record or destination()
+end
+
+local function castSeconds(id)
+  if C_Spell and C_Spell.GetSpellInfo then
+    local ok,info = pcall(C_Spell.GetSpellInfo,id)
+    if ok and info and not IsSecret(info.castTime) and type(info.castTime)=="number" then
+      return math.max(0,info.castTime/1000)
+    end
+  end
+  return 0
+end
+
+local function tickCount(info, duration)
+  if not info or not info.ticks then return end
+  local count = duration * info.ticks / info.duration
+  if count <= 60 and count == math.floor(count) then return count end
+end
+
+local function addDot(key, baseID, spellID, duration, expiration, name, icon, verified)
   local info = SPELLS[baseID]
-  if not info or not duration or duration <= 0 or DB.black[baseID] then return end
+  if not duration or duration <= 0 then return end
   local t = targets[key]
   if not t then
     t = { name = "?", dots = {} }
     targets[key] = t
     targetOrder[#targetOrder + 1] = key
   end
+  if info and info.family and not verified then
+    for id in pairs(t.dots) do
+      if SPELLS[id] and SPELLS[id].family == info.family then t.dots[id] = nil end
+    end
+  end
+  local previous = t.dots[baseID]
+  if verified and previous and previous.source == "verified" and previous.spellId == spellID
+      and previous.expirationTime == expiration and previous.duration == duration then return previous end
   t.dots[baseID] = {
+    castSeconds = castSeconds(spellID),
+    alerted = previous and previous.expirationTime == expiration and previous.alerted,
+    source = verified and "verified" or (info and not info.cp and DB.learned[spellID] and "learned" or "estimated"),
     baseID = baseID, spellId = spellID, name = name, icon = icon,
     duration = duration, expirationTime = expiration,
-    isHarmful = true, ticks = info.ticks,
+    isHarmful = true, ticks = tickCount(info, duration),
     channel = CHANNELS[baseID] and true or nil,
   }
+  wake()
+  return t.dots[baseID]
 end
 
 local function dropTarget(key)
@@ -331,19 +389,14 @@ end
 local function CastLanded(castGUID, spellID)
   local baseID = RANK2BASE[spellID]
   if not baseID or CHANNELS[baseID] then return end
-  local cu = CastUnit(castGUID and sentName[castGUID])
-  local key = cu and UnitKey(cu)
+  local record = consume(castGUID)
+  local key = record and record.key
   if not key then return end
-  local dur = CastDuration(baseID, spellID, (castGUID and sentCP[castGUID]) or 5)
+  local dur = CastDuration(baseID, spellID, record.cp or 5)
   local name, icon = SpellIdentity(spellID, baseID)
   addDot(key, baseID, spellID, dur, GetTime() + dur, name, icon)
   local t = targets[key]
-  if t and t.name == "?" then
-    local okn, n = pcall(UnitName, cu)
-    if okn and type(n) == "string" and n ~= "" and not IsSecret(n) then t.name = n end
-  end
-  sentName[castGUID] = nil
-  sentCP[castGUID] = nil
+  if t and record.name then t.name = record.name end
 end
 
 -- Channeled spells: timed from the channel's own window, which also handles
@@ -351,22 +404,17 @@ end
 local function ChannelStart(castGUID, spellID)
   local baseID = RANK2BASE[spellID]
   if not baseID or not CHANNELS[baseID] then return end
-  local cu = CastUnit(castGUID and sentName[castGUID])
-  local key = cu and UnitKey(cu)
+  local record = consume(castGUID)
+  local key = record and record.key
   if not key then return end
   local dur = CastDuration(baseID, spellID)
   local expiration = GetTime() + dur
   local okc, _, _, _, _, endMS = pcall(UnitChannelInfo, "player")
-  if okc and type(endMS) == "number" and endMS > 0 then expiration = endMS / 1000 end
+  if okc and not IsSecret(endMS) and type(endMS) == "number" and endMS > 0 then expiration = endMS / 1000 end
   local name, icon = SpellIdentity(spellID, baseID)
   addDot(key, baseID, spellID, expiration - GetTime(), expiration, name, icon)
   local t = targets[key]
-  if t and t.name == "?" then
-    local okn, n = pcall(UnitName, cu)
-    if okn and type(n) == "string" and n ~= "" and not IsSecret(n) then t.name = n end
-  end
-  sentName[castGUID] = nil
-  sentCP[castGUID] = nil
+  if t and record.name then t.name = record.name end
 end
 
 -- Pushback shortens the channel: the timer follows the new end time.
@@ -374,7 +422,7 @@ local function ChannelUpdate(spellID)
   local baseID = RANK2BASE[spellID]
   if not baseID or not CHANNELS[baseID] then return end
   local okc, _, _, _, _, endMS = pcall(UnitChannelInfo, "player")
-  if not (okc and type(endMS) == "number" and endMS > 0) then return end
+  if not (okc and not IsSecret(endMS) and type(endMS) == "number" and endMS > 0) then return end
   for _, key in ipairs(targetOrder) do
     local dot = targets[key].dots[baseID]
     if dot and dot.channel then dot.expirationTime = endMS / 1000 end
@@ -412,81 +460,155 @@ local function CanVerify()
 end
 
 -- unit's player debuffs -> baseID -> aura, or false on a read error
-local function ReadPlayerDebuffs(unit)
+local function readEffects(unit, helpful)
   local present = {}
-  for i = 1, 40 do
-    local okc, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, AURA_FILTER)
-    if not okc then return nil end
-    if not aura then break end
-    local baseID = RANK2BASE[aura.spellId]
-    if baseID then
-      present[baseID] = aura
-      local d = aura.duration
-      if d and d > 0 then
-        DB.learned[aura.spellId] = { name = aura.name, icon = aura.icon,
-          duration = d, harmful = true }
+  local filter = helpful and "HELPFUL|PLAYER" or AURA_FILTER
+  for i = 1, 255 do
+    local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
+    if not ok then return end
+    if not aura then return present end
+    if IsSecret(aura.name) or IsSecret(aura.icon) then return end
+    local id = aura.spellId
+    if IsSecret(id) or IsSecret(aura.duration) or IsSecret(aura.expirationTime)
+        or IsSecret(aura.applications) then return end
+    local base = not helpful and RANK2BASE[id]
+    if id and (base or helpful or DB.extras or DB.watch[id]) and
+        (aura.duration or 0) > 0 and (aura.expirationTime or 0) > GetTime() then
+      present[base or id] = aura
+    end
+  end
+end
+
+local function marker(unit)
+  if not GetRaidTargetIndex then return end
+  local ok, index = pcall(GetRaidTargetIndex, unit)
+  if ok and not IsSecret(index) then return index end
+end
+
+local function VerifyUnit(unit, visited)
+  local key = UnitKey(unit)
+  if not key or visited[key] then return false end
+  local attack = hostile(unit)
+  if attack == nil then return false end
+  local helpful = not attack
+  if helpful and (not DB.hots or unit ~= "target") then return false end
+  if UnitIsDead then
+    local ok, dead = pcall(UnitIsDead, unit)
+    if ok and (IsSecret(dead) or dead) then return false end
+  end
+  local present = readEffects(unit, helpful)
+  if not present then return false end
+  visited[key] = true
+  local t = targets[key]
+  local now = GetTime()
+  if t then
+    for id,dot in pairs(t.dots) do
+      if not dot.channel and not present[id] and
+          (dot.source == "verified" or now - (dot.expirationTime - dot.duration) > 2) then
+        t.dots[id] = nil
       end
     end
   end
-  return present
-end
-
--- Returns true when the target's dots changed.
-local function VerifyUnit(unit, visited)
-  local key = UnitKey(unit)
-  if not key or not targets[key] or visited[key] then return false end
-  visited[key] = true
-  local present = ReadPlayerDebuffs(unit)
-  if not present then return false end
-  local now = GetTime()
-  local t = targets[key]
-  local changed = false
-  for baseID, dot in pairs(t.dots) do
-    -- Channels end on their own events; recent casts get a 2 s grace in case
-    -- the application is not visible yet.
-    if not dot.channel and not present[baseID]
-        and now - (dot.expirationTime - dot.duration) > 2 then
-      t.dots[baseID] = nil
-      changed = true
+  for id,aura in pairs(present) do
+    if not CHANNELS[id] then
+      if not helpful and SPELLS[id] and (not DB.learned[aura.spellId] or DB.learned[aura.spellId].duration ~= aura.duration) then
+        DB.learned[aura.spellId] = { name = aura.name, icon = aura.icon,
+          duration = aura.duration, harmful = true }
+      end
+      local dot = addDot(key,id,aura.spellId,aura.duration,aura.expirationTime,aura.name,aura.icon,true)
+      if dot then
+        dot.applications = aura.applications
+        dot.isHarmful = not helpful
+      end
     end
   end
-  for baseID, aura in pairs(present) do
-    if SPELLS[baseID] and not t.dots[baseID] and not DB.black[baseID] then
-      addDot(key, baseID, aura.spellId, aura.duration, aura.expirationTime,
-        aura.name, aura.icon)
-      changed = true
+  t = targets[key]
+  if t then
+    t.name = unitName(unit) or t.name
+    t.marker = marker(unit)
+    if not next(t.dots) then dropTarget(key) end
+  end
+  if unit == "target" and not helpful then
+    checkedKey = key
+    for id in pairs(DB.watch) do
+      if not present[id] and not DB.black[id] then
+        local name,icon = SpellIdentity(id,id)
+        missing[id] = { baseID=id, spellId=id, name=name or tostring(id), icon=icon, missing=true }
+      end
     end
   end
-  if t.name == "?" then
-    local okn, n = pcall(UnitName, unit)
-    if okn and type(n) == "string" and n ~= "" and not IsSecret(n) then t.name = n end
-  end
-  if changed and next(t.dots) == nil then dropTarget(key) end
-  return changed
+  return t ~= nil or next(missing) ~= nil
 end
 
 local function VerifyAll()
-  if not DB or next(targets) == nil or not CanVerify() then return false end
-  local visited = {}
-  local changed = false
-  for _, u in ipairs({ "target", "mouseover", "focus" }) do
-    if VerifyUnit(u, visited) then changed = true end
-  end
-  for i = 1, 40 do
-    local plate = PLATE_UNITS[i]
-    if UnitExists(plate) and VerifyUnit(plate, visited) then changed = true end
+  local changed = next(missing) ~= nil
+  checkedKey = nil
+  wipeTable(missing)
+  if DB and DB.enabled and DB.debuffs and not DB.demo and CanVerify() then
+    local visited = {}
+    for _,unit in ipairs({"target","mouseover","focus"}) do
+      if VerifyUnit(unit,visited) then changed = true end
+    end
+    for _,plate in ipairs(PLATE_UNITS) do
+      if UnitExists(plate) and VerifyUnit(plate,visited) then changed = true end
+    end
   end
   if changed then render() end
   return changed
 end
 
--- UNIT_AURA bursts out of combat: verify at most every VERIFY_GAP.
 local function VerifyIfDue()
   local now = GetTime()
-  if now - lastVerify < VERIFY_GAP then return end
-  lastVerify = now
+  if now - lastVerify < VERIFY_GAP then
+    verifyPending = true
+    wake()
+    return
+  end
+  lastVerify, verifyPending = now, nil
   VerifyAll()
 end
+
+-- Sweep the model even when all bars are hidden. Sleep between deadlines.
+local function sweep(now)
+  local changed = false
+  for guid,record in pairs(pending) do
+    if record.untilTime <= now then pending[guid] = nil end
+  end
+  for i = #targetOrder,1,-1 do
+    local key = targetOrder[i]
+    local dots = targets[key].dots
+    for id,dot in pairs(dots) do
+      if dot.expirationTime <= now or (not dot.isHarmful and not DB.hots)
+          or (dot.isHarmful and dot.source == "verified" and not SPELLS[id] and not DB.extras and not DB.watch[id]) then
+        dots[id], changed = nil, true
+      end
+    end
+    if not next(dots) then dropTarget(key) end
+  end
+  for _,list in ipairs({seen.player or {},cast}) do
+    for id,aura in pairs(list) do
+      if (aura.expirationTime or 0) > 0 and aura.expirationTime <= now then
+        list[id], changed = nil, true
+      end
+    end
+  end
+  return changed
+end
+
+local nextSweep = 0
+local function maintain()
+  local now = GetTime()
+  if now < nextSweep then return end
+  nextSweep = now + 0.1
+  if verifyPending then VerifyIfDue() end
+  local expired = sweep(now)
+  if expired and next(DB.watch) and CanVerify() then VerifyIfDue() end
+  if scanDue() or expired then render() end
+  if not (next(pending) or next(targets) or next(dirtyGroup) or verifyPending or next(cast)) then
+    f:SetScript("OnUpdate",nil)
+  end
+end
+wake = function() f:SetScript("OnUpdate",maintain) end
 
 -- ----------------------------------------------------------------- blocks ----
 -- Two frames: the buff block, and the debuff anchor the per-enemy groups
@@ -505,7 +627,21 @@ local COLORS = {
 }
 
 -- Dispel-type colors. Everything else falls back to buff blue / debuff red.
+local palette = {"548BD7","A16AD5","4EAE88","C55558","CA903D","528F99","BB698C"}
 local function barColor(aura)
+  local id = aura.baseID or aura.spellId
+  local hex = DB.colors[id]
+  if aura.missing then return .25,.25,.29 end
+  if hex then return tonumber(hex:sub(1,2),16)/255, tonumber(hex:sub(3,4),16)/255, tonumber(hex:sub(5),16)/255 end
+  if DB.theme == "Class" and RAID_CLASS_COLORS then
+    local c = RAID_CLASS_COLORS[select(2,UnitClass("player"))]
+    if c then return c.r,c.g,c.b end
+  elseif DB.theme == "Minimal" then
+    return .35,.58,.65
+  elseif DB.theme == "Forever" then
+    local color = tonumber(palette[id % #palette + 1],16)
+    return math.floor(color/65536)/255, math.floor(color/256)%256/255, color%256/255
+  end
   local c = aura.dispelName and COLORS[aura.dispelName]
   if c then return c[1], c[2], c[3] end
   if aura.isHarmful then return 1.0, 0.25, 0.2 end
@@ -607,6 +743,16 @@ local function getBar(block, index)
       text:SetShadowOffset(1, -1)
       text:SetShadowColor(0, 0, 0, 1)
     end
+    bar.stack = bar:CreateFontString(nil,"OVERLAY")
+    bar.stack:SetPoint("BOTTOMRIGHT",bar.icon,"BOTTOMRIGHT",0,0)
+    bar.stack:SetFont("Fonts\\FRIZQT__.TTF",11,"OUTLINE")
+    bar.border = bar:CreateTexture(nil,"BACKGROUND")
+    bar.border:SetPoint("TOPLEFT",bar.icon,"TOPLEFT",-1,1)
+    bar.border:SetPoint("BOTTOMRIGHT",bar.icon,"BOTTOMRIGHT",1,-1)
+    bar.border:SetColorTexture(.035,.035,.05,.95)
+    bar.bar.bg:SetColorTexture(.04,.05,.075,.82)
+    bar.time:SetJustifyH("RIGHT")
+    bar.label:SetWordWrap(false)
     bar.tickTex = {}
     if CAN_REGISTER_CLICKS then
       bar:RegisterForClicks("RightButtonUp")
@@ -614,6 +760,9 @@ local function getBar(block, index)
     end
     bar:SetScript("OnMouseUp", function(self, button)
       if button ~= "RightButton" then return end
+      -- Demo bars carry fake spell IDs; right-clicking them must not
+      -- write junk into the real blacklist.
+      if on("demo") then return end
       local aura = self.aura
       if aura then
         local id = aura.baseID or aura.spellId
@@ -643,6 +792,50 @@ local function getHeader(block, index)
 end
 
 -- ----------------------------------------------------------------- render ----
+
+-- Demo preview (/ft demo): fixed fake auras for both blocks, so the blocks
+-- can be positioned, scaled and sized before any real buff or DoT exists —
+-- with nothing tracked, both blocks hide completely and a fresh install has
+-- nothing to drag. Expiration times are recomputed on every render, so the
+-- preview loops instead of emptying out; scans and verification are gated
+-- while it is on, and the fake spell IDs are kept out of the blacklist.
+local function demoAuras()
+  local now = GetTime()
+  return {
+    ["demo:1"] = { name = "Mark of the Wild", spellId = 9001,
+      icon = "Interface\\Icons\\Spell_Nature_Regeneration",
+      duration = 0, expirationTime = 0, isHarmful = false },
+    ["demo:2"] = { name = "Power Word: Fortitude", spellId = 9002,
+      icon = "Interface\\Icons\\Spell_Holy_WordFortitude",
+      duration = 1800, expirationTime = now + 780, isHarmful = false },
+    ["demo:3"] = { name = "Inner Fire", spellId = 9003,
+      icon = "Interface\\Icons\\Spell_Fire_SealOfFire",
+      duration = 30, expirationTime = now + 9.5, isHarmful = false },
+  }
+end
+
+local DEMO_TARGET_ORDER = { "demo1", "demo2" }
+
+local function demoTargets()
+  local now = GetTime()
+  return {
+    demo1 = { name = "Rageclaw", dots = {
+      [9005] = { baseID = 9005, spellId = 9005, name = "Moonfire",
+        icon = "Interface\\Icons\\Spell_Nature_WispSplode",
+        duration = 12, expirationTime = now + 9.5, isHarmful = true, ticks = 4 },
+      [9006] = { baseID = 9006, spellId = 9006, name = "Rip",
+        icon = "Interface\\Icons\\Ability_GhoulFrenzy",
+        duration = 12, expirationTime = now + 4, isHarmful = true, ticks = 6 },
+    } },
+    demo2 = { name = "Training Dummy", dots = {
+      [9007] = { baseID = 9007, spellId = 9007, name = "Shadow Word: Pain",
+        icon = "Interface\\Icons\\Spell_Shadow_ShadowWordPain",
+        dispelName = "Magic", duration = 18, expirationTime = now + 14,
+        isHarmful = true, ticks = 6 },
+    } },
+  }
+end
+
 
 -- Reused entry tables, one per slot: aura churn re-renders often, and the
 -- sorted list is rebuilt from scratch each time. Never kept across calls.
@@ -674,47 +867,78 @@ local function updateTicks(bar, numTicks, innerWidth, height)
   for i = numTicks, #tex do tex[i]:Hide() end
 end
 
--- The OnUpdate for one block. Runs only while that block shows a timed bar;
--- render clears it the moment the list is all-permanent or empty. A bar past
--- its expiry is dropped here (the aura usually vanished first, which
--- re-renders instead), and any scan a UNIT_AURA burst deferred happens now.
+local function paint(bar,now)
+  local dot = bar.aura
+  local remain = bar.expires - now
+  if remain <= 0 then return end
+  local bucket = remain >= 3600 and -3600 or remain >= 60 and -math.floor(remain) or math.floor(remain*10+.5)
+  if bucket ~= bar.bucket then
+    bar.bucket = bucket
+    bar.time:SetText(timeText(remain))
+  end
+  if not bar.compact then bar.bar:SetValue(math.min(1,remain/bar.duration)) end
+  local warning = DB.warnings[dot.baseID] or DB.warning
+  local final = dot.ticks and bar.duration/dot.ticks or 1
+  if DB.castLead and warning > 0 then warning = warning + (dot.castSeconds or 0) end
+  local stage = 0
+  if DB.alerts and dot.isHarmful and not dot.channel and warning > 0 then
+    if remain <= final then stage = 2
+    elseif remain <= warning then stage = 1 end
+  end
+  if bar.stage ~= stage then
+    bar.stage = stage
+    if stage == 2 then bar.bar:SetStatusBarColor(.87,.18,.18)
+    elseif stage == 1 then bar.bar:SetStatusBarColor(.91,.53,.12)
+    else bar.bar:SetStatusBarColor(barColor(dot)) end
+    if stage > 0 and DB.sound and not dot.alerted and not DB.demo and PlaySound then
+      dot.alerted = true
+      pcall(PlaySound,8959)
+    end
+  end
+  local alpha = stage == 2 and .88+.12*math.cos(remain*8) or 1
+  if DB.fade then alpha = alpha * math.min(1,remain*5,.45+(now-bar.started)*5) end
+  bar:SetAlpha(alpha)
+end
+
+local function decorate(bar,aura,width,h,compact)
+  if not bar.aura or bar.aura.spellId ~= aura.spellId or bar.expires ~= aura.expirationTime then bar.started = GetTime() end
+  bar.aura,bar.compact,bar.bucket,bar.stage = aura,compact,nil,nil
+  bar:SetAlpha(1)
+  bar:ClearAllPoints()
+  bar.bar:ClearAllPoints()
+  if compact then
+    bar.bar:SetPoint("TOPLEFT",bar.icon,"BOTTOMLEFT",0,0)
+    bar.bar:SetPoint("TOPRIGHT",bar.icon,"BOTTOMRIGHT",0,0)
+    bar.label:Hide()
+    bar.bar:SetValue(1)
+  else
+    bar.bar:SetPoint("LEFT",bar.icon,"RIGHT",3,0)
+    bar.bar:SetPoint("RIGHT")
+    bar.label:SetWidth(math.max(1,width-h-58))
+    bar.label:Show()
+  end
+  local count = aura.applications or 0
+  local cap = DB.caps[aura.baseID or aura.spellId]
+  bar.stack:SetText(count > 1 and tostring(count) or "")
+  if cap and count >= cap then bar.stack:SetTextColor(1,.8,.15) else bar.stack:SetTextColor(1,1,1) end
+  local prefix = DB.sources and ({estimated="~ ",learned="* ",verified="+ "})[aura.source] or ""
+  bar.label:SetText(prefix .. (aura.name or "?"))
+  bar.bar:SetStatusBarColor(barColor(aura))
+end
+
 tickBlock = function(block)
-  if scanDue() then
-    render()
-    return
-  end
   local now = GetTime()
-  local expired
-  for key, bar in pairs(block.bars) do
+  if scanDue() then render() return end
+  for _,bar in pairs(block.bars) do
     if bar.timed then
-      local remaining = bar.expires - now
-      if remaining <= 0 then
-        expired = expired or {}
-        expired[#expired + 1] = key
-      else
-        bar.bar:SetValue(math.min(1, remaining / bar.duration))
-        bar.time:SetText(timeText(remaining))
+      if bar.expires <= now then
+        sweep(now)
+        if next(DB.watch) and CanVerify() then VerifyIfDue() end
+        render()
+        return
       end
+      paint(bar,now)
     end
-  end
-  if expired then
-    for _, key in ipairs(expired) do
-      local bar = block.bars[key]
-      if bar and bar.targetKey then
-        -- A DoT ran out: remove it from its enemy, drop emptied enemies.
-        local t = targets[bar.targetKey]
-        if t then
-          t.dots[bar.baseID] = nil
-          if next(t.dots) == nil then dropTarget(bar.targetKey) end
-        end
-      else
-        local group = key:match("^([^:]+):")
-        if seen[group] then seen[group][key] = nil end
-        if group == "cast" then cast[tonumber(key:match(":(%d+)$"))] = nil end
-      end
-      block.bars[key] = nil
-    end
-    render()
   end
 end
 
@@ -725,14 +949,17 @@ end
 local function renderBlock(group)
   local block = blocks[group]
   local g = GROUPS[group]
-  if not on("enabled") or not g.shown() then
+  if not DB.demo and (not on("enabled") or not g.shown()) then
     block.frame:Hide()
     block.frame:SetScript("OnUpdate", nil)
     return
   end
   local n = 0
   local seenSpells = {}
-  for key, aura in pairs(seen[group] or {}) do
+  -- Demo replaces the real set entirely, so the preview shows the canonical
+  -- layout regardless of what is actually on the player.
+  local source = on("demo") and demoAuras() or seen[group]
+  for key, aura in pairs(source or {}) do
     n = n + 1
     seenSpells[aura.spellId] = true
     local entry = sortScratch[n] or {}
@@ -744,15 +971,17 @@ local function renderBlock(group)
   -- so a fresh cast never waits for combat to end. An expired synth (its
   -- OnUpdate never saw it, e.g. the real aura was up the whole time) is
   -- dropped here rather than shown once with a negative time.
-  for spellId, aura in pairs(cast) do
-    if aura.expirationTime <= GetTime() then
-      cast[spellId] = nil
-    elseif not aura.isHarmful and not seenSpells[spellId] and not DB.black[spellId] then
-      n = n + 1
-      local entry = sortScratch[n] or {}
-      sortScratch[n] = entry
-      entry.key = "cast:" .. spellId
-      entry.aura = aura
+  if not on("demo") then
+    for spellId, aura in pairs(cast) do
+      if aura.expirationTime <= GetTime() then
+        cast[spellId] = nil
+      elseif not aura.isHarmful and not seenSpells[spellId] and not DB.black[spellId] then
+        n = n + 1
+        local entry = sortScratch[n] or {}
+        sortScratch[n] = entry
+        entry.key = "cast:" .. spellId
+        entry.aura = aura
+      end
     end
   end
   table.sort(sortScratch, function(a, b)
@@ -761,7 +990,8 @@ local function renderBlock(group)
     return at < bt
   end)
 
-  local w, h = num("width"), num("height")
+  local w,h = DB.buffWidth or DB.width, DB.buffHeight or DB.height
+  if DB.theme == "Minimal" then h = math.min(h,13) end
   local limit = num("maxBars")
   local shown = math.min(n, limit)
   local anyTimed = false
@@ -771,13 +1001,11 @@ local function renderBlock(group)
     wanted[entry.key] = true
     local bar = getBar(block, i)
     local aura = entry.aura
-    bar.aura = aura
+    decorate(bar,aura,w,h,false)
     bar.targetKey = nil
     bar.icon:SetTexture(aura.icon)
     bar.icon:SetSize(h, h)
-    bar.label:SetText(aura.name or "?")
-    local r, gc, b = barColor(aura)
-    bar.bar:SetStatusBarColor(r, gc, b)
+
     bar:SetWidth(w)
     bar:SetHeight(h)
     bar.bar:SetHeight(h)
@@ -788,7 +1016,7 @@ local function renderBlock(group)
       bar.expires = aura.expirationTime
       bar.duration = (aura.duration and aura.duration > 0) and aura.duration or 1
       bar.bar:SetValue(math.min(1, (aura.expirationTime - GetTime()) / bar.duration))
-      bar.time:SetText(timeText(aura.expirationTime - GetTime()))
+      paint(bar,GetTime())
       bar.time:Show()
       anyTimed = true
     else
@@ -818,99 +1046,135 @@ local function renderBlock(group)
 end
 
 -- Rebuilds the debuff block: one name line per enemy with your DoTs, its bars
--- under it sorted soonest-expiry first, enemies in the order they were
--- DoT'ed. Cut at maxBars over the whole block.
+-- under it sorted soonest-expiry first. Pinning changes display order only.
 local function renderTargets()
   local block = blocks.target
-  if not on("enabled") or not on("debuffs") or next(targetOrder) == nil then
-    block.frame:Hide()
-    block.frame:SetScript("OnUpdate", nil)
-    return
+  local current = DB.demo and "demo1" or ((next(targets) or checkedKey) and UnitKey("target"))
+  local source,order = targets,targetOrder
+  if DB.demo then source,order = demoTargets(),DEMO_TARGET_ORDER end
+  local candidates,groups,names,serial = {},{},{},{}
+  local function offer(key,t,id,dot)
+    if DB.demo or not DB.black[id] then
+      candidates[#candidates+1] = { key=key, target=t, id=id, dot=dot,
+        deadline=dot.expirationTime or math.huge }
+    end
   end
-  local w, h = num("width"), num("height")
-  local inner = math.max(10, w - h - 3)
-  local limit = num("maxBars")
-  local yOff, hdrShown, barsShown, anyTimed = 0, 0, 0, false
-  local wanted = {}
-
-  for _, key in ipairs(targetOrder) do
-    local t = targets[key]
-    local n = 0
-    for baseID, dot in pairs(t.dots) do
-      if not DB.black[baseID] then
-        n = n + 1
-        local entry = sortScratch[n] or {}
-        sortScratch[n] = entry
-        entry.baseID = baseID
-        entry.dot = dot
+  if DB.demo or (DB.enabled and DB.debuffs) then
+    for _,key in ipairs(order) do
+      local t = source[key]
+      names[t.name] = (names[t.name] or 0)+1
+      serial[key] = names[t.name]
+      for id,dot in pairs(t.dots) do offer(key,t,id,dot) end
+    end
+    if current and current == checkedKey and CanVerify() then
+      local t = source[current] or { name=unitName("target") or "?", dots={} }
+      for id,dot in pairs(missing) do
+        if not t.dots[id] then offer(current,t,id,dot) end
       end
     end
-    if n > 0 then
-      table.sort(sortScratch, function(a, b)
-        return (a.dot.expirationTime or 0) < (b.dot.expirationTime or 0)
-      end)
-      -- name line for this enemy
-      hdrShown = hdrShown + 1
-      local hdr = getHeader(block, hdrShown)
-      hdr:SetText(t.name or "?")
-      hdr:SetPoint("TOPLEFT", block.frame, "TOPLEFT", 0, -yOff - 1)
-      hdr:Show()
-      yOff = yOff + 11
-      for i = 1, n do
-        if barsShown >= limit then break end
-        local entry = sortScratch[i]
-        local dot = entry.dot
-        barsShown = barsShown + 1
-        local bar = getBar(block, barsShown)
-        local bk = "dot:" .. key .. ":" .. entry.baseID
-        bar.aura = dot
-        bar.targetKey = key
-        bar.baseID = entry.baseID
-        bar.icon:SetTexture(dot.icon)
-        bar.icon:SetSize(h, h)
-        bar.label:SetText(dot.name or "?")
-        local r, gc, b = barColor(dot)
-        bar.bar:SetStatusBarColor(r, gc, b)
-        bar:SetWidth(w)
-        bar:SetHeight(h)
-        bar.bar:SetHeight(h)
-        bar:SetPoint("TOPLEFT", block.frame, "TOPLEFT", 0, -yOff)
-        yOff = yOff + h + 2
-        local remaining = dot.expirationTime - GetTime()
-        bar.timed = true
-        bar.expires = dot.expirationTime
-        bar.duration = (dot.duration and dot.duration > 0) and dot.duration or 1
-        bar.bar:SetValue(math.min(1, remaining / bar.duration))
-        bar.time:SetText(timeText(remaining))
-        bar.time:Show()
-        updateTicks(bar, dot.ticks, inner, h)
-        bar:Show()
-        wanted[bk] = true
-        block.bars[bk] = bar
-        anyTimed = true
+  end
+  -- Select globally before pinning or grouping so a refresh cannot bury a shorter timer.
+  table.sort(candidates,function(a,b)
+    if a.deadline ~= b.deadline then return a.deadline < b.deadline end
+    if a.key ~= b.key then return a.key < b.key end
+    return a.id < b.id
+  end)
+  local selected,hidden = {},{}
+  for i,row in ipairs(candidates) do
+    local key = row.key
+    if i <= DB.maxBars then
+      if not selected[key] then
+        selected[key] = {}
+        table.insert(groups,DB.pin and key == current and 1 or #groups+1,key)
       end
+      table.insert(selected[key],row)
+    elseif not selected[key] then hidden[key] = true end
+  end
+  local w,h = DB.width,DB.height
+  if DB.theme == "Minimal" then h = math.min(h,13) end
+  local y,n,timed = 0,0,false
+  wipeTable(block.bars)
+  for index,key in ipairs(groups) do
+    local t = selected[key][1].target
+    local active = key == current
+    local hdr = getHeader(block,index)
+    local mark = t.marker
+    if active then mark = marker("target") end
+    local prefix = mark and ("|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_"..mark..":12|t ") or ""
+    local suffix = (names[t.name] or 0)>1 and (" #"..serial[key]) or ""
+    hdr:SetText(prefix..t.name..suffix)
+    if not hdr.accent then
+      hdr.accent = block.frame:CreateTexture(nil,"ARTWORK")
+      hdr.accent:SetSize(3,10)
+      hdr.accent:SetColorTexture(1,.74,.23,.95)
     end
-    for i = 1, n do sortScratch[i] = nil end
+    hdr.accent:SetPoint("TOPLEFT",block.frame,"TOPLEFT",-6,-y-1)
+    if active then hdr.accent:Show() else hdr.accent:Hide() end
+    hdr:SetWidth(w)
+    hdr:SetWordWrap(false)
+    if active then hdr:SetTextColor(1,.8,.32,1) else hdr:SetTextColor(.76,.8,.88,1) end
+    hdr:SetPoint("TOPLEFT",block.frame,"TOPLEFT",0,-y-1)
+    hdr:Show()
+    y = y+15
+    local compact = DB.compact and not active
+    local columns = math.max(1,math.floor(w/44))
+    for j,row in ipairs(selected[key]) do
+      local dot = row.dot
+      n = n+1
+      local bar = getBar(block,n)
+      local size = compact and 40 or h
+      decorate(bar,dot,w,size,compact)
+      bar.targetKey,bar.baseID = key,row.id
+      bar.icon:SetTexture(dot.icon)
+      bar.icon:SetSize(size,size)
+      bar:SetSize(compact and size or w,size)
+      bar.bar:SetHeight(compact and 13 or h)
+      bar:SetPoint("TOPLEFT",block.frame,"TOPLEFT",compact and ((j-1)%columns)*44 or 0,-y)
+      if not compact then y = y+h+2
+      elseif j%columns == 0 or j == #selected[key] then y = y+57 end
+      bar.timed = not dot.missing
+      bar.time:Show()
+      if dot.missing then
+        bar.time:SetText("Missing")
+        bar.bar:SetValue(1)
+      else
+        bar.expires,bar.duration = dot.expirationTime,dot.duration
+        paint(bar,GetTime())
+        timed = true
+      end
+      updateTicks(bar,not compact and dot.ticks or 0,w-h-3,h)
+      bar:Show()
+      block.bars["dot:"..key..":"..row.id] = bar
+    end
+    y = y+3
   end
-
-  for i = hdrShown + 1, #block.hdrPool do block.hdrPool[i]:Hide() end
-  for i = barsShown + 1, #block.pool do block.pool[i]:Hide() end
-  for key in pairs(block.bars) do
-    if not wanted[key] then block.bars[key] = nil end
+  local headers = #groups
+  if #candidates > n then
+    local count = 0
+    for _ in pairs(hidden) do count = count+1 end
+    headers = headers+1
+    local footer = getHeader(block,headers)
+    if footer.accent then footer.accent:Hide() end
+    footer:SetTextColor(.7,.74,.8,1)
+    footer:SetText(string.format("+%d effects  /  %d more targets",#candidates-n,count))
+    footer:SetPoint("TOPLEFT",block.frame,"TOPLEFT",0,-y)
+    footer:Show()
+    y = y+14
   end
-
-  block.frame:SetSize(w, math.max(1, yOff))
-  block.frame:SetScale(num("scale"))
-  if barsShown > 0 then
-    block.frame:Show()
-    block.frame:SetScript("OnUpdate", anyTimed and block.tick or nil)
-  else
-    block.frame:Hide()
-    block.frame:SetScript("OnUpdate", nil)
+  for i=headers+1,#block.hdrPool do
+    local hdr=block.hdrPool[i]
+    hdr:Hide()
+    if hdr.accent then hdr.accent:Hide() end
   end
+  for i=n+1,#block.pool do block.pool[i]:Hide() end
+  block.frame:SetSize(w,math.max(1,y))
+  block.frame:SetScale(DB.scale)
+  if n>0 then block.frame:Show() else block.frame:Hide() end
+  block.frame:SetScript("OnUpdate",timed and block.tick or nil)
 end
 
 render = function()
+  sweep(GetTime())
   renderBlock("player")
   renderTargets()
 end
@@ -937,15 +1201,48 @@ f:SetScript("OnEvent", function(self, event, ...)
   if event == "ADDON_LOADED" then
     if ... ~= ADDON then return end
     if type(ForeverTimersDB) ~= "table" then ForeverTimersDB = {} end
-    DB = ForeverTimersDB
+    if type(ForeverTimersCharacter) ~= "table" then
+      ForeverTimersCharacter = {}
+      for k,v in pairs(ForeverTimersDB) do
+        if k ~= "learned" and k ~= "demo" then ForeverTimersCharacter[k] = v end
+      end
+      -- Characters get independent copies of legacy nested settings.
+      local copy = {}
+      for id,name in pairs(ForeverTimersDB.black or {}) do copy[id] = name end
+      ForeverTimersCharacter.black = copy
+      local positions = ForeverTimersDB.pos
+      if positions and not positions.point then
+        ForeverTimersCharacter.pos = { player = positions.player, target = positions.target }
+      end
+    end
+    DB = ForeverTimersCharacter
+    DB.demo = false
     for k, v in pairs(DEFAULTS) do
       if DB[k] == nil then DB[k] = (type(v) == "table" and {}) or v end
     end
+    DB.width = math.max(110,math.min(400,tonumber(DB.width) or DEFAULTS.width))
+    DB.height = math.max(12,math.min(40,tonumber(DB.height) or DEFAULTS.height))
+    DB.maxBars = math.max(1,math.min(40,tonumber(DB.maxBars) or DEFAULTS.maxBars))
     f:UnregisterEvent("ADDON_LOADED")
     ActivateClass()
+    if select(2,UnitClass("player")) == "PALADIN" and not DB.initialized then DB.extras = true end
+    DB.initialized = true
+    ns.setup({db=DB, defaults=DEFAULTS, spells=SPELLS, base=RANK2BASE, name=SpellIdentity,
+      blocks=blocks, print=P, update=function()
+        setLock(DB.lock)
+        scanAll()
+        VerifyAll()
+      end})
     -- One-block versions saved a single position; it becomes the buff block's.
     if type(DB.pos) == "table" and DB.pos.point then
       DB.pos = { player = DB.pos }
+    end
+    -- One-time welcome: a fresh install shows nothing until a buff or DoT
+    -- exists, so say what the blocks are and how to see and move them.
+    if DB.hinted == nil then
+      DB.hinted = true
+      P("Welcome! Two blocks of timer bars: your buffs, and your DoTs on every enemy you tag.")
+      P("Nothing shows until you have one - /ft demo previews both, /ft unlock lets you drag them, /ft config opens settings.")
     end
     for key, block in pairs(blocks) do
       local p = DB.pos and DB.pos[key]
@@ -960,6 +1257,18 @@ f:SetScript("OnEvent", function(self, event, ...)
   elseif event == "PLAYER_ENTERING_WORLD" then
     scanAll()
     VerifyAll()
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    DB.demo = false
+    if ns.closeConfig then ns.closeConfig() end
+    wipeTable(missing)
+    checkedKey = nil
+    scanAll()
+  elseif event == "RAID_TARGET_UPDATE" then
+    for _,unit in ipairs(PLATE_UNITS) do
+      local t = targets[UnitKey(unit)]
+      if t then t.marker = marker(unit) end
+    end
+    render()
   elseif event == "PLAYER_TARGET_CHANGED" then
     VerifyAll()
     render()
@@ -967,23 +1276,33 @@ f:SetScript("OnEvent", function(self, event, ...)
     local unit = ...
     if unit == "player" then
       markDirty("player")
-    elseif unit == "target" then
+      wake()
+    elseif unit == "target" or unit == "focus" or unit == "mouseover"
+        or (unit and unit:match("^nameplate") and (DB.extras or next(targets))) then
       VerifyIfDue()
     end
   elseif event == "UNIT_SPELLCAST_SENT" then
     -- unit, destination name, castGUID, spellID. The destination resolves
     -- @mouseover / @focus macros; combo points are read now, before the
     -- cast consumes them.
-    local unit, destName, castGUID = ...
-    if unit == "player" and castGUID then
-      if type(destName) == "string" and destName ~= "" and not IsSecret(destName) then
-        sentName[castGUID] = destName
-      end
-      local okc, cp = pcall(GetComboPoints, "player", "target")
-      sentCP[castGUID] = (okc and type(cp) == "number" and cp > 0 and not IsSecret(cp)) and cp or 5
+    local unit, destName, castGUID, id = ...
+    local info = SPELLS[RANK2BASE[tonumber(id)]]
+    if unit ~= "player" or not castGUID or not info then return end
+    local sent = not IsSecret(destName) and type(destName) == "string" and destName ~= "" and destName
+    local record = destination(sent) or {}
+    record.untilTime = GetTime() + 30
+    if info.cp then
+      local ok, cp = pcall(GetComboPoints, "player", record.unit or "target")
+      if ok and not IsSecret(cp) and type(cp) == "number" and cp > 0 then record.cp = cp end
     end
+    pending[castGUID] = record
+    wake()
+  elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED"
+      or event == "UNIT_SPELLCAST_FAILED_QUIET" then
+    local unit, guid = ...
+    if unit == "player" and guid then pending[guid] = nil end
   elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-    -- The combat workaround, two halves: tracked DoTs start exact timers from
+    -- The combat workaround, two halves: tracked DoTs start estimates from
     -- the class tables (casts stay readable under the lockdown), and own
     -- buffs get synthetic bars from durations learned from real reads.
     local unit, castGUID, spellID = ...
@@ -999,6 +1318,7 @@ f:SetScript("OnEvent", function(self, event, ...)
       for key, aura in pairs(seen.player or {}) do
         if aura.spellId == spellID then seen.player[key] = nil end
       end
+      wake()
       cast[spellID] = {
         name = learned.name, icon = learned.icon, spellId = spellID,
         duration = learned.duration,
@@ -1009,7 +1329,7 @@ f:SetScript("OnEvent", function(self, event, ...)
     end
   elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
     local unit, castGUID, spellID = ...
-    if unit == "player" then
+    if unit == "player" and CHANNELS[RANK2BASE[tonumber(spellID)]] then
       spellID = tonumber(spellID) or spellID
       ChannelStart(castGUID, spellID)
       render()
@@ -1035,11 +1355,12 @@ f:SetScript("OnEvent", function(self, event, ...)
   elseif event == "UNIT_HEALTH" then
     -- A dead enemy's DoTs are gone; drop its block instead of ticking it out.
     local unit = ...
-    if unit and targets and next(targets) then
+    if unit and (next(targets) or checkedKey) then
       local okd, dead = pcall(UnitIsDead, unit)
       if okd and not IsSecret(dead) and dead then
         local key = UnitKey(unit)
-        if key and targets[key] then
+        if key and (targets[key] or key == checkedKey) then
+          if key == checkedKey then checkedKey = nil wipeTable(missing) end
           dropTarget(key)
           render()
         end
@@ -1058,6 +1379,7 @@ f:SetScript("OnEvent", function(self, event, ...)
       end
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
+    scanAll()
     -- Debuffs readable again: drop the DoTs a reset enemy lost. Checked
     -- again shortly after, in case the game clears them a bit later.
     VerifyAll()
@@ -1077,6 +1399,9 @@ f:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
 -- The cast events drive the combat workaround; registering an unknown event
 -- throws on this client, so these are guarded like the client docs advise.
+for _,event in ipairs({"UNIT_SPELLCAST_FAILED","UNIT_SPELLCAST_FAILED_QUIET","UNIT_SPELLCAST_INTERRUPTED","RAID_TARGET_UPDATE","PLAYER_REGEN_DISABLED"}) do
+  pcall(f.RegisterEvent, f, event)
+end
 pcall(f.RegisterEvent, f, "UNIT_SPELLCAST_SUCCEEDED")
 pcall(f.RegisterEvent, f, "UNIT_SPELLCAST_CHANNEL_START")
 pcall(f.RegisterEvent, f, "UNIT_SPELLCAST_CHANNEL_UPDATE")
@@ -1090,7 +1415,10 @@ SlashCmdList.FOREVERTIMERS = function(msg)
   if not DB then return end
   local cmd = (msg or ""):lower():match("^%s*(%S+)")
   local arg = tonumber(msg:match("^%s*%S+%s+(%S+)"))
-  if cmd == "on" then
+  if cmd == "config" then
+    ns.config()
+    return
+  elseif cmd == "on" then
     DB.enabled = true
     P("On")
   elseif cmd == "off" then
@@ -1105,38 +1433,97 @@ SlashCmdList.FOREVERTIMERS = function(msg)
   elseif cmd == "lock" then
     setLock(not on("lock"))
     P(DB.lock and "Locked" or "Unlocked: drag the yellow pads to move each block")
-  elseif cmd == "hide" then
-    local name = msg:match("^%s*%S+%s+(.+)")
-    if not name then
-      P("Usage: /ft hide <part of the spell name>")
+  elseif cmd == "unlock" then
+    setLock(false)
+    P("Unlocked: drag the yellow pads to move each block")
+  elseif cmd == "demo" then
+    if not DB.demo and InCombatLockdown and InCombatLockdown() then P("Preview is available outside combat.") return end
+    DB.demo = not on("demo")
+    if DB.demo then
+      P("Demo: fake bars in both blocks - /ft unlock to drag them, /ft scale / width / height to size them, /ft demo again to go back to real data")
     else
-      local needle = name:lower()
-      local hits = {}
-      for group in pairs(GROUPS) do
-        for _, aura in pairs(seen[group] or {}) do
-          local n = aura.name and aura.name:lower()
-          if n and n:find(needle, 1, true) and not DB.black[aura.spellId] then
-            DB.black[aura.spellId] = aura.name
-            hits[#hits + 1] = aura.name
-          end
-        end
-      end
-      for key in pairs(targets) do
-        for baseID, dot in pairs(targets[key].dots) do
-          local n = dot.name and dot.name:lower()
-          if n and n:find(needle, 1, true) and not DB.black[baseID] then
-            DB.black[baseID] = dot.name
-            hits[#hits + 1] = dot.name
-          end
-        end
-      end
-      if hits[1] then
-        P("Hidden: " .. table.concat(hits, ", ") .. " (back with /ft showall)")
-        scanAll()
+      P("Demo off: showing real data again")
+    end
+    scanAll()
+    if not DB.demo then VerifyAll() end
+  elseif cmd == "hide" then
+    if on("demo") then
+      P("Demo bars are showing - /ft demo to turn it off first, right-clicks and /ft hide would blacklist fake spell IDs")
+    else
+      local name = msg:match("^%s*%S+%s+(.+)")
+      if not name then
+        P("Usage: /ft hide <part of the spell name>")
       else
-        P("No visible spell matches that name")
+        local needle = name:lower()
+        local hits = {}
+        for group in pairs(GROUPS) do
+          for _, aura in pairs(seen[group] or {}) do
+            local n = aura.name and aura.name:lower()
+            if n and n:find(needle, 1, true) and not DB.black[aura.spellId] then
+              DB.black[aura.spellId] = aura.name
+              hits[#hits + 1] = aura.name
+            end
+          end
+        end
+        for key in pairs(targets) do
+          for baseID, dot in pairs(targets[key].dots) do
+            local n = dot.name and dot.name:lower()
+            if n and n:find(needle, 1, true) and not DB.black[baseID] then
+              DB.black[baseID] = dot.name
+              hits[#hits + 1] = dot.name
+            end
+          end
+        end
+        if hits[1] then
+          P("Hidden: " .. table.concat(hits, ", ") .. " (back with /ft unhide " .. (hits[1] or "") .. " or /ft showall)")
+          scanAll()
+        else
+          P("No visible spell matches that name")
+        end
       end
     end
+  elseif cmd == "unhide" then
+    local name = msg:match("^%s*%S+%s+(.+)")
+    if not name then
+      P("Usage: /ft unhide <part of the spell name> (/ft list shows what is hidden)")
+    else
+      local needle = name:lower()
+      local removed = {}
+      for id, hidName in pairs(DB.black) do
+        local n = hidName and hidName:lower() or ""
+        if n:find(needle, 1, true) then
+          removed[#removed + 1] = hidName or ("#" .. tostring(id))
+          DB.black[id] = nil
+        end
+      end
+      if removed[1] then
+        P("Unhidden: " .. table.concat(removed, ", "))
+        scanAll()
+      else
+        P("Nothing hidden matches that name (/ft list shows the blacklist)")
+      end
+    end
+  elseif cmd == "list" then
+    local names = {}
+    for id, hidName in pairs(DB.black) do
+      names[#names + 1] = (hidName or ("#" .. tostring(id))) .. " (" .. id .. ")"
+    end
+    if names[1] then
+      table.sort(names)
+      P(#names .. " hidden: " .. table.concat(names, ", ") .. " - /ft unhide <name> for one, /ft showall for all")
+    else
+      P("Blacklist is empty - right-click a bar or /ft hide <name> to hide a spell")
+    end
+  elseif cmd == "status" then
+    local hidden = 0
+    for _ in pairs(DB.black) do hidden = hidden + 1 end
+    P(string.format(
+      "enabled %s, buffs %s, enemy DoTs %s, %s, scale %.2f, %dx%d px, max %d bars, %d hidden%s",
+      on("enabled") and "on" or "off", on("buffs") and "on" or "off",
+      on("debuffs") and "on" or "off",
+      on("lock") and "locked" or "unlocked",
+      num("scale"), num("width"), num("height"), num("maxBars"), hidden,
+      on("demo") and ", demo preview" or ""))
   elseif cmd == "showall" then
     local count = 0
     for _ in pairs(DB.black) do count = count + 1 end
@@ -1153,7 +1540,7 @@ SlashCmdList.FOREVERTIMERS = function(msg)
   elseif cmd == "width" or cmd == "height" or cmd == "maxbars" then
     if arg and arg >= 1 then
       local key = cmd == "maxbars" and "maxBars" or cmd
-      DB[key] = math.min(300, math.floor(arg))
+      DB[key] = math.max(key=="width" and 110 or key=="height" and 12 or 1, math.min(key=="width" and 400 or 40, math.floor(arg)))
       P(cmd .. ": " .. DB[key])
     else
       P("Usage: /ft " .. cmd .. " <number>")
@@ -1166,7 +1553,7 @@ SlashCmdList.FOREVERTIMERS = function(msg)
     end
     P("Positions reset")
   else
-    P(VERSION .. " - /ft on|off|buffs|debuffs|lock|hide <name>|scale|width|height|maxbars|showall|reset")
+    P(VERSION .. " - /ft config | on|off|buffs|debuffs|lock|unlock|demo|hide <name>|unhide <name>|list|status|scale|width|height|maxbars|showall|reset")
   end
   render()
 end
@@ -1175,7 +1562,7 @@ end
 -- are live references, so assertions see exactly what the bars see.
 ns.DB = function() return DB end
 ns.test = {
-  scan = scan, scanAll = scanAll, render = render, scanDue = scanDue,
+  pending = pending, scan = scan, scanAll = scanAll, render = render, scanDue = scanDue,
   seen = seen, cast = cast, blocks = blocks, GROUPS = GROUPS,
   targets = targets, targetOrder = targetOrder, SPELLS = SPELLS,
   RANK2BASE = RANK2BASE, CHANNELS = CHANNELS,

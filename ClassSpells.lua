@@ -43,9 +43,9 @@ CLASSES.WARLOCK = {
     [704]     = { duration = 120, ranks = { 704, 7658, 7659, 11717 } },                             -- Curse of Recklessness
     [1714]    = { duration = 30, ranks = { 1714, 11719 } },                                         -- Curse of Tongues
     [18223]   = { duration = 12, ranks = { 18223 } },                                               -- Curse of Exhaustion
-    [689]     = { duration = 5 },                                                                   -- Drain Life
-    [5138]    = { duration = 5 },                                                                   -- Drain Mana
-    [1120]    = { duration = 15 },                                                                  -- Drain Soul
+    [689]     = { duration = 5, ranks = { 689, 699, 709, 7651, 11699, 11700 } },                    -- Drain Life
+    [5138]    = { duration = 5, ranks = { 5138, 6226, 11703, 11704 } },                             -- Drain Mana
+    [1120]    = { duration = 15, ranks = { 1120, 8288, 8289, 11675 } },                             -- Drain Soul
     [1316697] = { duration = 6, ticks = 6 },                                                        -- Wrack (Forever)
   },
   channels = { [689] = true, [5138] = true, [1120] = true, [1316697] = true },
@@ -62,7 +62,7 @@ CLASSES.PRIEST = {
     [413259] = { duration = 6 },                                                                    -- Mind Sear (rune)
     [14914]  = { duration = 10, ranks = { 14914, 15262, 15263, 15264, 15265, 15266, 15267, 15261 } }, -- Holy Fire (burn)
     [10797]  = { duration = 6, ticks = 6, ranks = { 10797, 19296, 19299, 19302, 19303, 19304, 19305 } }, -- Starshards (racial channel)
-    [9035]   = { duration = 120 },                                                                  -- Hex of Weakness
+    [9035]   = { duration = 120, ranks = { 9035, 19281, 19282, 19283, 19284, 19285 } },             -- Hex of Weakness
   },
   channels = { [15407] = true, [413259] = true, [10797] = true },
 }
@@ -125,8 +125,12 @@ CLASSES.MAGE = {
   },
 }
 
--- Paladin has no cast-target DoT on Forever (Consecration is a ground AoE);
--- Death Knight does not exist in this era. No entries.
+-- Only mutually exclusive families share a slot. Bane of Agony is separate.
+for _,id in ipairs({1490,702,704,1714,18223}) do CLASSES.WARLOCK.spells[id].family = "curse" end
+for _,id in ipairs({1978,3034}) do CLASSES.HUNTER.spells[id].family = "sting" end
+
+-- Judgement depends on the active Seal. Track readable effects by aura ID.
+CLASSES.PALADIN = { spells = {} }
 
 -- ---------------------------------------------------------------------------
 

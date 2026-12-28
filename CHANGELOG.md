@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.2-alpha
+
+- Correct active timers on real reads, expire hidden effects, resolve casts at
+  send time, clean up interrupted casts and adjust tick counts by duration.
+- Select the shortest timers globally and show overflow, raid markers, duplicate
+  names, stack counts and an optional compact layout.
+- Add `/ft config` with themes, refresh warnings, spell overrides, class
+  presets and character-specific settings with text import/export.
+- Track additional player effects and friendly buffs on readable units.
+  Missing checks pause when aura data is restricted. Preview ends on combat.
+
+- **`/ft demo` — preview bars.** With nothing tracked both blocks hide, so a
+  fresh install had nothing to see or drag. Demo mode pins fake bars in both
+  blocks (timed, permanent, DoT groups with tick marks) so they can be
+  positioned, scaled and sized before a pull. Scans and verification are
+  gated while it is on, and the fake spell IDs can never reach the blacklist
+  (right-clicks and `/ft hide` are ignored until it is off).
+- **First-run hint.** A fresh install now prints a two-line welcome on first
+  login — what the two blocks are, and that `/ft demo`, `/ft unlock` and `/ft`
+  exist. Shown once, ever.
+- **Blacklist management.** `/ft list` shows every hidden spell with its ID,
+  and `/ft unhide <name>` brings one back (case-insensitive, same
+  partial-name matching as `/ft hide`) instead of the all-or-nothing
+  `/ft showall`.
+- **Command polish.** `/ft unlock` exists alongside `/ft lock`, and
+  `/ft status` prints every current setting in one line.
+
 ## 0.4.0-alpha
 
 - **The debuff block is now a DoTimer-style DoT tracker.** Instead of reading
