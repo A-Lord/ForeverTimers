@@ -26,6 +26,9 @@
   `/ft showall`.
 - **Command polish.** `/ft unlock` exists alongside `/ft lock`, and
   `/ft status` prints every current setting in one line.
+- **Reliability fixes.** `/ft off` now pauses tracking and learning, both drag
+  paths save positions, legacy settings migrate without shared tables, and
+  channel updates affect only the active target.
 
 ## 0.4.0-alpha
 

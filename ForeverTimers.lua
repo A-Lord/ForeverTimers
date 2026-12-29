@@ -16,6 +16,7 @@ local f = CreateFrame("Frame")
 -- Forward declarations. render and tickBlock are assigned below; every
 -- caller sees the upvalue, so order of definition never matters.
 local render, tickBlock
+local activeChannel = nil -- { baseID, key } for the one active channel
 
 -- ---------------------------------------------------------------- defaults ---
 
@@ -64,6 +65,13 @@ local CHANNELS   = {}   -- baseID = true, timed from CHANNEL_START
 
 local function wipeTable(t)
   for k in pairs(t) do t[k] = nil end
+end
+
+local function deepCopy(value)
+  if type(value) ~= "table" then return value end
+  local copy = {}
+  for k, v in pairs(value) do copy[k] = deepCopy(v) end
+  return copy
 end
 
 local function ActivateClass()
@@ -135,7 +143,7 @@ local cast = {}   -- [spellID] = pseudo aura from own casts, until the real one 
 -- (loading screen, instance transition), the old set stays and the next
 -- UNIT_AURA retries. Nothing here can error into a broken frame.
 local function scan(group)
-  if not DB then return end
+  if not DB or not on("enabled") then return end
   -- Demo preview: the fake bars must not be scanned over or learned from.
   if on("demo") then return end
   -- In-combat aura lockdown: while secrets are active, reading a secret aura
@@ -346,6 +354,7 @@ local function tickCount(info, duration)
 end
 
 local function addDot(key, baseID, spellID, duration, expiration, name, icon, verified)
+  if not DB or not on("enabled") then return end
   local info = SPELLS[baseID]
   if not duration or duration <= 0 then return end
   local t = targets[key]
@@ -376,6 +385,7 @@ local function addDot(key, baseID, spellID, duration, expiration, name, icon, ve
 end
 
 local function dropTarget(key)
+  if activeChannel and activeChannel.key == key then activeChannel = nil end
   targets[key] = nil
   for i = #targetOrder, 1, -1 do
     if targetOrder[i] == key then
@@ -402,8 +412,10 @@ end
 -- Channeled spells: timed from the channel's own window, which also handles
 -- talents that change its length.
 local function ChannelStart(castGUID, spellID)
+  if not on("enabled") then return end
   local baseID = RANK2BASE[spellID]
   if not baseID or not CHANNELS[baseID] then return end
+  activeChannel = nil
   local record = consume(castGUID)
   local key = record and record.key
   if not key then return end
@@ -412,36 +424,36 @@ local function ChannelStart(castGUID, spellID)
   local okc, _, _, _, _, endMS = pcall(UnitChannelInfo, "player")
   if okc and not IsSecret(endMS) and type(endMS) == "number" and endMS > 0 then expiration = endMS / 1000 end
   local name, icon = SpellIdentity(spellID, baseID)
-  addDot(key, baseID, spellID, expiration - GetTime(), expiration, name, icon)
+  local dot = addDot(key, baseID, spellID, expiration - GetTime(), expiration, name, icon)
+  if dot then activeChannel = { baseID = baseID, key = key } end
   local t = targets[key]
   if t and record.name then t.name = record.name end
 end
 
 -- Pushback shortens the channel: the timer follows the new end time.
 local function ChannelUpdate(spellID)
+  if not on("enabled") then return end
   local baseID = RANK2BASE[spellID]
   if not baseID or not CHANNELS[baseID] then return end
   local okc, _, _, _, _, endMS = pcall(UnitChannelInfo, "player")
   if not (okc and not IsSecret(endMS) and type(endMS) == "number" and endMS > 0) then return end
-  for _, key in ipairs(targetOrder) do
-    local dot = targets[key].dots[baseID]
-    if dot and dot.channel then dot.expirationTime = endMS / 1000 end
-  end
+  if not activeChannel or activeChannel.baseID ~= baseID then return end
+  local t = targets[activeChannel.key]
+  local dot = t and t.dots[baseID]
+  if dot and dot.channel then dot.expirationTime = endMS / 1000 end
 end
 
 local function ChannelStop(spellID)
+  if not on("enabled") then return end
   local baseID = RANK2BASE[spellID]
-  local emptied
-  for _, key in ipairs(targetOrder) do
-    local t = targets[key]
-    for b, dot in pairs(t.dots) do
-      if dot.channel and (not baseID or b == baseID) then t.dots[b] = nil end
-    end
-    if next(t.dots) == nil then emptied = emptied or {} emptied[#emptied + 1] = key end
-  end
-  if emptied then
-    for _, k in ipairs(emptied) do dropTarget(k) end
-  end
+  if not activeChannel or (baseID and activeChannel.baseID ~= baseID) then return end
+  local channel = activeChannel
+  activeChannel = nil
+  local t = targets[channel.key]
+  if not t then return end
+  local dot = t.dots[channel.baseID]
+  if dot and dot.channel then t.dots[channel.baseID] = nil end
+  if not next(t.dots) then dropTarget(channel.key) end
 end
 
 -- Out-of-combat verification. Enemy debuffs are hidden in combat but readable
@@ -544,7 +556,7 @@ local function VerifyAll()
   local changed = next(missing) ~= nil
   checkedKey = nil
   wipeTable(missing)
-  if DB and DB.enabled and DB.debuffs and not DB.demo and CanVerify() then
+  if DB and on("enabled") and DB.debuffs and not DB.demo and CanVerify() then
     local visited = {}
     for _,unit in ipairs({"target","mouseover","focus"}) do
       if VerifyUnit(unit,visited) then changed = true end
@@ -570,6 +582,7 @@ end
 
 -- Sweep the model even when all bars are hidden. Sleep between deadlines.
 local function sweep(now)
+  if not on("enabled") then return false end
   local changed = false
   for guid,record in pairs(pending) do
     if record.untilTime <= now then pending[guid] = nil end
@@ -597,6 +610,7 @@ end
 
 local nextSweep = 0
 local function maintain()
+  if not on("enabled") then f:SetScript("OnUpdate",nil) return end
   local now = GetTime()
   if now < nextSweep then return end
   nextSweep = now + 0.1
@@ -609,6 +623,18 @@ local function maintain()
   end
 end
 wake = function() f:SetScript("OnUpdate",maintain) end
+
+-- Pausing keeps the current model for a quick resume, but discards work that
+-- could otherwise complete after the master switch is turned off.
+local function clearTransient()
+  wipeTable(pending)
+  wipeTable(cast)
+  wipeTable(missing)
+  wipeTable(dirtyGroup)
+  checkedKey = nil
+  verifyPending = nil
+  f:SetScript("OnUpdate", nil)
+end
 
 -- ----------------------------------------------------------------- blocks ----
 -- Two frames: the buff block, and the debuff anchor the per-enemy groups
@@ -680,6 +706,12 @@ local function makeBlock(key, label, defaultY)
   b.moverPad:SetAllPoints()
   b.moverPad:SetColorTexture(0, 0, 0, 0)
 
+  local function savePosition()
+    local point, _, relPoint, x, y = b.frame:GetPoint(1)
+    DB.pos = DB.pos or {}
+    DB.pos[key] = { point = point, relPoint = relPoint, x = x, y = y }
+  end
+
   b.dragPad = CreateFrame("Frame", nil, b.frame)
   b.dragPad:SetAllPoints()
   b.dragPad:SetFrameLevel(100)
@@ -692,9 +724,7 @@ local function makeBlock(key, label, defaultY)
   b.dragPad:SetScript("OnDragStop", function()
     b.frame:StopMovingOrSizing()
     b.moverPad:SetColorTexture(1, 1, 0, 0.25)
-    local point, _, relPoint, x, y = b.frame:GetPoint(1)
-    DB.pos = DB.pos or {}
-    DB.pos[key] = { point = point, relPoint = relPoint, x = x, y = y }
+    savePosition()
   end)
   -- The game calls OnUpdate handlers with the frame, not the block; this
   -- wrapper keeps the block table. One closure per block, made once.
@@ -702,7 +732,10 @@ local function makeBlock(key, label, defaultY)
 
   b.frame.defaultY = defaultY
   b.frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-  b.frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+  b.frame:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    savePosition()
+  end)
   blocks[key] = b
   return b
 end
@@ -949,7 +982,7 @@ end
 local function renderBlock(group)
   local block = blocks[group]
   local g = GROUPS[group]
-  if not DB.demo and (not on("enabled") or not g.shown()) then
+  if not on("enabled") or (not DB.demo and not g.shown()) then
     block.frame:Hide()
     block.frame:SetScript("OnUpdate", nil)
     return
@@ -1059,7 +1092,7 @@ local function renderTargets()
         deadline=dot.expirationTime or math.huge }
     end
   end
-  if DB.demo or (DB.enabled and DB.debuffs) then
+  if on("enabled") and (DB.demo or DB.debuffs) then
     for _,key in ipairs(order) do
       local t = source[key]
       names[t.name] = (names[t.name] or 0)+1
@@ -1198,19 +1231,22 @@ end
 -- ----------------------------------------------------------------- events ----
 
 f:SetScript("OnEvent", function(self, event, ...)
+  if DB and event ~= "ADDON_LOADED" and not on("enabled") then return end
   if event == "ADDON_LOADED" then
     if ... ~= ADDON then return end
     if type(ForeverTimersDB) ~= "table" then ForeverTimersDB = {} end
     if type(ForeverTimersCharacter) ~= "table" then
       ForeverTimersCharacter = {}
       for k,v in pairs(ForeverTimersDB) do
-        if k ~= "learned" and k ~= "demo" then ForeverTimersCharacter[k] = v end
+        if k ~= "learned" and k ~= "demo" then
+          ForeverTimersCharacter[k] = type(v) == "table" and deepCopy(v) or v
+        end
       end
       -- Characters get independent copies of legacy nested settings.
       local copy = {}
       for id,name in pairs(ForeverTimersDB.black or {}) do copy[id] = name end
       ForeverTimersCharacter.black = copy
-      local positions = ForeverTimersDB.pos
+      local positions = ForeverTimersCharacter.pos
       if positions and not positions.point then
         ForeverTimersCharacter.pos = { player = positions.player, target = positions.target }
       end
@@ -1420,9 +1456,13 @@ SlashCmdList.FOREVERTIMERS = function(msg)
     return
   elseif cmd == "on" then
     DB.enabled = true
+    scanAll()
+    VerifyAll()
     P("On")
   elseif cmd == "off" then
     DB.enabled = false
+    DB.demo = false
+    clearTransient()
     P("Off")
   elseif cmd == "buffs" then
     DB.buffs = not on("buffs")

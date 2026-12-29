@@ -295,14 +295,38 @@ assert(ns.test.targets["guid-target"].dots[1943].expirationTime == now + 12,
 -- Class switch: channels are timed from the channel window itself.
 UnitClass = function() return "Priest", "PRIEST" end
 ns.test.fire("ADDON_LOADED", "ForeverTimers")
+local channelEnd = now + 3
+UnitChannelInfo = function()
+  return "Mind Flay", "", "", now * 1000, channelEnd * 1000
+end
 ns.test.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "c9", 15407)
 assert(ns.test.targets["guid-target"].dots[15407], "Mind Flay tracked")
 assert(ns.test.targets["guid-target"].dots[15407].channel, "marked as a channel")
 assert(blocks.target.pool[1].time.text == "3.0",
   "channel timed from UnitChannelInfo, got " .. tostring(blocks.target.pool[1].time.text))
-ns.test.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "c9", 15407)
+local targetChannelEnd = ns.test.targets["guid-target"].dots[15407].expirationTime
+ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob2", "c9b", 15407)
+ns.test.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "c9b", 15407)
+assert(ns.test.targets["guid-mouseover"].dots[15407], "second enemy channel tracked")
+channelEnd = now + 1
+ns.test.fire("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", "c9b", 15407)
+assert(ns.test.targets["guid-mouseover"].dots[15407].expirationTime == now + 1,
+  "channel update changes the active target")
+assert(ns.test.targets["guid-target"].dots[15407].expirationTime == targetChannelEnd,
+  "channel update leaves the other target unchanged")
+ns.test.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "c9b", 15407)
+assert(not ns.test.targets["guid-mouseover"] or not ns.test.targets["guid-mouseover"].dots[15407],
+  "channel stop removes the active target's dot")
+assert(ns.test.targets["guid-target"].dots[15407],
+  "channel stop leaves the other target's dot")
+ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob", "c9c", 15407)
+ns.test.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "c9c", 15407)
+ns.test.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "c9c", 15407)
 assert(ns.test.targets["guid-target"].dots[15407] == nil, "channel stop removes the dot")
 assert(ns.test.targets["guid-target"].dots[1943], "other dots survive a channel stop")
+UnitChannelInfo = function()
+  return "Mind Flay", "", "", now * 1000, (now + 3) * 1000
+end
 
 -- Right-click blacklists a dot by base ID; /ft showall brings it back.
 now = 463   -- the Rupture from the rogue test runs out
@@ -350,9 +374,19 @@ C_UnitAuras.GetAuraDataByIndex = function(unit, i, filter)
   return a
 end
 
--- /ft off hides everything, /ft on brings it back, hide matches dots too.
+-- /ft off pauses tracking and learning; /ft on resumes both.
+local offAura = { name = "Off Test", spellId = 777, icon = "i777", duration = 12,
+  expirationTime = now + 12, auraInstanceID = 777, isHarmful = false }
+table.insert(auras.player, offAura)
 SlashCmdList.FOREVERTIMERS("off")
 assert(not buffsFrame.visible and not debuffsFrame.visible, "/ft off hides both blocks")
+ns.test.fire("UNIT_AURA", "player")
+assert(ns.DB().learned[777] == nil, "/ft off does not learn auras")
+ns.test.fire("UNIT_SPELLCAST_SENT", "player", "Mob2", "offcast", 589)
+assert(not ns.test.pending.offcast, "/ft off ignores cast sends")
+ns.test.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "offcast", 589)
+assert(not ns.test.targets["guid-mouseover"], "/ft off ignores cast landings")
+table.remove(auras.player)
 SlashCmdList.FOREVERTIMERS("on")
 SlashCmdList.FOREVERTIMERS("hide Pain")
 assert(ns.DB().black[589] == "Shadow Word: Pain", "/ft hide blacklists dots by name")
@@ -367,6 +401,13 @@ debuffsDrag.scripts.OnDragStop(debuffsDrag)
 assert(ns.DB().pos.target, "debuff block position saved")
 SlashCmdList.FOREVERTIMERS("reset")
 assert(ns.DB().pos == nil, "reset clears both positions")
+buffsFrame.scripts.OnDragStart(buffsFrame)
+buffsFrame.scripts.OnDragStop(buffsFrame)
+assert(ns.DB().pos and ns.DB().pos.player, "frame drag path saves buff position")
+debuffsFrame.scripts.OnDragStart(debuffsFrame)
+debuffsFrame.scripts.OnDragStop(debuffsFrame)
+assert(ns.DB().pos.target, "frame drag path saves debuff position")
+SlashCmdList.FOREVERTIMERS("reset")
 
 SlashCmdList.FOREVERTIMERS("badcmd")
 assert(said[#said]:find("on|off", 1, true), "unknown command prints usage")
@@ -538,5 +579,37 @@ for _,class in ipairs({"PALADIN","PRIEST","SHAMAN","HUNTER","DRUID","WARRIOR","M
     end
   end
 end
+-- Legacy account settings are deep-copied into character-local settings.
+local account = {
+  colors = { [589] = "aabbcc" },
+  watch = { [589] = true },
+  warnings = { [589] = 4 },
+  caps = { [589] = 2 },
+  black = { [589] = "Shadow Word: Pain" },
+  pos = {
+    player = { point = "CENTER", relPoint = "CENTER", x = 1, y = 2 },
+    target = { point = "CENTER", relPoint = "CENTER", x = 3, y = 4 },
+  },
+  learned = { [589] = { name = "Shadow Word: Pain", duration = 18 } },
+  demo = true,
+}
+ForeverTimersDB = account
+ForeverTimersCharacter = nil
+fire("ADDON_LOADED", "ForeverTimers")
+local migrated = ns.DB()
+for _, key in ipairs({ "colors", "watch", "warnings", "caps", "black" }) do
+  assert(migrated[key] ~= account[key], key .. " migration copies table")
+end
+assert(migrated.pos ~= account.pos and migrated.pos.player ~= account.pos.player,
+  "migration copies nested positions")
+migrated.colors[589] = "ffffff"
+migrated.watch[589] = nil
+migrated.pos.player.x = 99
+assert(account.colors[589] == "aabbcc", "character color edit does not leak")
+assert(account.watch[589] == true, "character watch edit does not leak")
+assert(account.pos.player.x == 1, "character position edit does not leak")
+assert(migrated.learned ~= account.learned, "learned durations are character-local")
+assert(not migrated.demo, "demo is not migrated")
+
 print = realPrint
 print("class tables, multi-target DoTs, lockdown casts, verification, channels, blacklist, slash OK")
