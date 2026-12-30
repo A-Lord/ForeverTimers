@@ -81,6 +81,16 @@ function ns.setup(ui)
   ns.profile = {export=export,import=import,preset=preset}
 
   local function create()
+    -- Icon palette: #191925 navy, #59c4e7 cyan, #fff1cf cream.
+    local palette = {
+      navy = { .098, .098, .145 },
+      cyan = { .349, .769, .906 },
+      cream = { 1, .945, .812 },
+    }
+    local function rgba(name, alpha)
+      local c = palette[name]
+      return c[1], c[2], c[3], alpha or 1
+    end
     panel = CreateFrame("Frame","ForeverTimersOptions",UIParent)
     panel:SetSize(464,500)
     panel:SetPoint("CENTER",UIParent,"CENTER",-230,0)
@@ -93,38 +103,80 @@ function ns.setup(ui)
     panel:SetScript("OnDragStop",function(self) self:StopMovingOrSizing() end)
     local bg = panel:CreateTexture(nil,"BACKGROUND")
     bg:SetAllPoints()
-    bg:SetColorTexture(.035,.045,.066,.98)
+    bg:SetColorTexture(rgba("navy",.98))
     local accent = panel:CreateTexture(nil,"ARTWORK")
     accent:SetPoint("TOPLEFT")
     accent:SetSize(464,3)
-    accent:SetColorTexture(.94,.69,.27,1)
+    accent:SetColorTexture(rgba("cyan",1))
     local function label(parent,x,y,title)
       local l = parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
       l:SetPoint("TOPLEFT",x,-y)
       l:SetText(title)
+      l:SetTextColor(rgba("cream",1))
       return l
     end
     local function button(parent,x,y,w,title,click)
-      local b = CreateFrame("Button",nil,parent,"UIPanelButtonTemplate")
+      local b = CreateFrame("Button",nil,parent)
       b:SetSize(w,24)
       b:SetPoint("TOPLEFT",x,-y)
-      b:SetText(title)
+      b:EnableMouse(true)
+      local border = b:CreateTexture(nil,"BACKGROUND")
+      border:SetAllPoints()
+      border:SetColorTexture(rgba("cyan",.7))
+      local fill = b:CreateTexture(nil,"BACKGROUND")
+      fill:SetPoint("TOPLEFT",1,-1)
+      fill:SetPoint("BOTTOMRIGHT",-1,1)
+      fill:SetColorTexture(rgba("navy",1))
+      b.fill = fill
+      b.border = border
+      b.active = false
+      local text = b:CreateFontString(nil,"OVERLAY","GameFontNormal")
+      text:SetPoint("CENTER")
+      text:SetTextColor(rgba("cream",1))
+      b.label = text
+      b.SetText = function(self,value)
+        self.text = value
+        self.label:SetText(value)
+      end
+      b.GetText = function(self) return self.text or "" end
+      b.setActive = function(self,active)
+        self.active = active
+        if active then
+          self.fill:SetColorTexture(rgba("cyan",.85))
+          self.border:SetColorTexture(rgba("cyan",1))
+          self.label:SetTextColor(rgba("navy",1))
+        else
+          self.fill:SetColorTexture(rgba("navy",1))
+          self.border:SetColorTexture(rgba("cyan",.7))
+          self.label:SetTextColor(rgba("cream",1))
+        end
+      end
+      b:SetScript("OnEnter",function(self)
+        if not self.active then self.fill:SetColorTexture(rgba("cyan",.28)) end
+      end)
+      b:SetScript("OnLeave",function(self)
+        if not self.active then self.fill:SetColorTexture(rgba("navy",1)) end
+      end)
       b:SetScript("OnClick",click)
+      b:SetText(title)
       return b
     end
     label(panel,18,19,"ForeverTimers   /   "..UnitClass("player"))
     button(panel,380,12,68,"Close",function() panel:Hide() end)
-    local pages,bindings = {},{}
+    local pages,bindings,tabs = {},{},{}
     local function page(index,title)
       local p = CreateFrame("Frame",nil,panel)
       p:SetSize(430,340)
       p:SetPoint("TOPLEFT",16,-91)
       pages[index]=p
       if index>1 then p:Hide() end
-      button(panel,16+(index-1)*109,50,105,title,function()
+      local tab = button(panel,16+(index-1)*109,50,105,title,function()
         for _,other in ipairs(pages) do other:Hide() end
         p:Show()
+        for i,tabButton in ipairs(tabs) do tabButton:setActive(i==index) end
       end)
+      tabs[index]=tab
+      tab:setActive(index==1)
       return p
     end
     local general = page(1,"Tracking")
@@ -133,13 +185,14 @@ function ns.setup(ui)
     local profile = page(4,"Profiles")
     local function toggle(parent,x,y,key,title)
       local b = button(parent,x,y,210,"",function() db[key]=not db[key] changed() end)
-      bindings[#bindings+1]=function() b:SetText(title..(db[key] and "  |cff77ddaaOn|r" or "  Off")) end
+      bindings[#bindings+1]=function() b:SetText(title..(db[key] and "  |cff59c4e7On|r" or "  |cfffff1cfOff|r")) end
     end
     for i,item in ipairs({
       {"enabled","Timers"},{"buffs","Player buffs"},{"debuffs","Target effects"},{"pin","Pin current target"},
       {"compact","Compact secondary"},{"sources","Source symbols"},{"alerts","Refresh warnings"},
       {"sound","Warning sound"},{"extras","Other player debuffs"},{"hots","Friendly target buffs"},
-      {"fade","Fade transitions"},{"lock","Lock anchors"},{"castLead","Include cast time"}
+      {"fade","Fade transitions"},{"lock","Lock anchors"},{"castLead","Include cast time"},
+      {"minimap","Minimap button"}
     }) do toggle(general,(i-1)%2*218,math.floor((i-1)/2)*36,item[1],item[2]) end
     label(general,4,256,"Source symbols     + Read     * Learned     ~ Estimated")
     label(general,4,288,"Extra effects require readable auras. Missing checks")

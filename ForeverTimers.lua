@@ -1,4 +1,4 @@
--- ForeverTimers v0.4.2-alpha (WoW Forever 1.60.1)
+-- ForeverTimers v0.4.3-alpha (WoW Forever 1.60.1)
 -- Two independent blocks of timer bars: your buffs, and your DoTs on the
 -- enemies you cast them on. The buff block reads the player's auras; the
 -- debuff block is a DoTimer-style tracker: every DoT is timed from your own
@@ -10,13 +10,14 @@
 local ADDON, ns = ...
 if type(ns) ~= "table" then ns = {} end
 
-local VERSION = "0.4.2-alpha"
+local VERSION = "0.4.3-alpha"
 local f = CreateFrame("Frame")
 
 -- Forward declarations. render and tickBlock are assigned below; every
 -- caller sees the upvalue, so order of definition never matters.
 local render, tickBlock
 local activeChannel = nil -- { baseID, key } for the one active channel
+local minimapButton = nil
 
 -- ---------------------------------------------------------------- defaults ---
 
@@ -28,6 +29,7 @@ local DEFAULTS = {
   buffs   = true,   -- your own HELPFUL auras
   debuffs = true,   -- your DoTs on every enemy
   lock    = true,   -- blocks ignore the mouse when locked (drag overlay off)
+  minimap = true,   -- minimap settings button
   scale   = 1.0,
   maxBars = 10,     -- most urgent auras first, the rest are cut
   width   = 200,
@@ -1228,6 +1230,42 @@ local function setLock(locked)
   end
 end
 
+local function updateMinimap()
+  if not minimapButton then return end
+  if on("minimap") then minimapButton:Show() else minimapButton:Hide() end
+end
+
+local function setupMinimap()
+  if not minimapButton then minimapButton = _G["ForeverTimersMinimapButton"] end
+  if not minimapButton and Minimap then
+    minimapButton = CreateFrame("Button","ForeverTimersMinimapButton",Minimap)
+  end
+  if minimapButton and Minimap then
+    minimapButton:SetSize(28,28)
+    minimapButton:SetPoint("CENTER",Minimap,"CENTER",48,48)
+    minimapButton:SetFrameStrata("MEDIUM")
+    minimapButton:SetFrameLevel(8)
+    minimapButton:EnableMouse(true)
+    if not minimapButton.icon then
+      minimapButton.icon = minimapButton:CreateTexture(nil,"ARTWORK")
+      minimapButton.icon:SetAllPoints()
+    end
+    minimapButton.icon:SetTexture("Interface\\AddOns\\ForeverTimers\\icon.tga")
+    minimapButton:SetScript("OnClick",function() ns.config() end)
+    minimapButton:SetScript("OnEnter",function(self)
+      if not GameTooltip then return end
+      GameTooltip:SetOwner(self,"ANCHOR_LEFT")
+      GameTooltip:SetText("ForeverTimers")
+      GameTooltip:AddLine("Left-click to open settings",.349,.769,.906)
+      GameTooltip:Show()
+    end)
+    minimapButton:SetScript("OnLeave",function()
+      if GameTooltip then GameTooltip:Hide() end
+    end)
+  end
+  updateMinimap()
+end
+
 -- ----------------------------------------------------------------- events ----
 
 f:SetScript("OnEvent", function(self, event, ...)
@@ -1266,9 +1304,11 @@ f:SetScript("OnEvent", function(self, event, ...)
     ns.setup({db=DB, defaults=DEFAULTS, spells=SPELLS, base=RANK2BASE, name=SpellIdentity,
       blocks=blocks, print=P, update=function()
         setLock(DB.lock)
+        updateMinimap()
         scanAll()
         VerifyAll()
       end})
+    setupMinimap()
     -- One-block versions saved a single position; it becomes the buff block's.
     if type(DB.pos) == "table" and DB.pos.point then
       DB.pos = { player = DB.pos }
@@ -1609,5 +1649,6 @@ ns.test = {
   UnitKey = UnitKey, VerifyAll = VerifyAll, CanVerify = CanVerify,
   fire = function(event, ...) f:GetScript("OnEvent")(f, event, ...) end,
   setLock = function(v) setLock(v) end,
+  minimap = function() return minimapButton end,
 }
 _G.ForeverTimers = ns

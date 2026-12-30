@@ -1,4 +1,4 @@
-# ForeverTimers (WoW Forever) v0.4.2-alpha
+# ForeverTimers (WoW Forever) v0.4.3-alpha
 
 Track buffs and multi-target effects with pooled bars. Type `/ft config` to
 open settings. Use **Move anchors** to preview and drag both blocks. Closing
@@ -29,6 +29,8 @@ the panel exits preview and restores the previous lock after moving.
   like poisons, Ignite, Deep Wounds and Judgements when visible. It defaults
   on for Paladins. Friendly target buffs includes your timed helpful effects
   such as HoTs. These options require readable player-filtered auras.
+- **Minimap button** opens the settings panel. Disable **Minimap button** in
+  Tracking to hide the icon; it remains available while timers are off.
 - **Appearance** cycles Forever, Classic, Minimal and Class themes. Buff
   dimensions inherit target dimensions until adjusted independently.
 - **Spells** lets you select a spell or enter its ID, hide it, check for

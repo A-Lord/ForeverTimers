@@ -4,7 +4,7 @@
 ## Title: ForeverTimers
 ## Notes: Lightweight timer bars for your buffs and your DoTs on every enemy (DoTimer-style, all classes). Zero config, near-zero cost.
 ## Author: Sildor
-## Version: 0.4.2-alpha
+## Version: 0.4.3-alpha
 ## SavedVariables: ForeverTimersDB
 ## SavedVariablesPerCharacter: ForeverTimersCharacter
 ## IconTexture: Interface\AddOns\ForeverTimers\icon

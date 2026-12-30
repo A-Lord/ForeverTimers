@@ -89,6 +89,7 @@ CreateFrame = function(_, name, parent)
   return fr
 end
 UIParent = fakeFrame(nil)
+Minimap = fakeFrame(nil)
 
 -- Units: the target and a mouseover enemy, plus a nameplate that can stand in
 -- for the target when its GUID is hidden (instance mode).
@@ -524,11 +525,34 @@ assert(not ns.profile.import(exported..";width=999") and db.colors[589]=="aabbcc
 SlashCmdList.FOREVERTIMERS("config")
 local function click(title)
   for _,fr in ipairs(frames) do
-    if fr.text==title and fr.scripts.OnClick then fr.scripts.OnClick(fr) return end
+    if fr.text==title and fr.scripts.OnClick then fr.scripts.OnClick(fr) return fr end
   end
   error("missing button "..title)
 end
-click("Appearance")
+local function clickContaining(text)
+  for _,fr in ipairs(frames) do
+    if fr.text and fr.text:find(text,1,true) and fr.scripts.OnClick then
+      fr.scripts.OnClick(fr)
+      return fr
+    end
+  end
+  error("missing button containing "..text)
+end
+local trackingTab = click("Tracking")
+local minimapButton = ns.test.minimap()
+assert(minimapButton and minimapButton.visible, "minimap button shows by default")
+clickContaining("Minimap button")
+assert(not db.minimap and not minimapButton.visible, "config disables minimap button")
+clickContaining("Minimap button")
+assert(db.minimap and minimapButton.visible, "config re-enables minimap button")
+local oldConfig = ns.config
+local configCalls = 0
+ns.config = function() configCalls = configCalls + 1 end
+minimapButton.scripts.OnClick(minimapButton)
+ns.config = oldConfig
+assert(configCalls == 1, "minimap click opens settings")
+local appearanceTab = click("Appearance")
+assert(appearanceTab.active and not trackingTab.active, "selected settings tab is highlighted")
 click("Theme    /    Forever")
 assert(db.theme=="Classic")
 click("Live preview")

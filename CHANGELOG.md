@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.3-alpha
+
+- **Icon-matched settings.** Navy, cyan and cream colors, custom buttons, and
+  clear active-tab highlighting.
+- **Minimap button.** Left-click opens settings; disable it from Tracking →
+  Minimap button if you do not want the icon.
+- **Reliability fixes.** `/ft off` pauses tracking and learning, both drag
+  paths save positions, legacy settings migrate safely, and channel updates
+  affect only the active target.
+- **Expanded rank tables.** Added missing Drain Life, Drain Mana, Drain Soul,
+  and Hex of Weakness ranks.
+
 ## 0.4.2-alpha
 
 - Correct active timers on real reads, expire hidden effects, resolve casts at
